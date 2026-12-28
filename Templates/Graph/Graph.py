@@ -1,0 +1,488 @@
+"""Zero-based graph algorithms. Add edges before running a query."""
+
+from collections import defaultdict, deque
+from heapq import heappop, heappush
+from math import inf
+from types import GeneratorType
+
+
+# Decorate a recursive generator that yields subcalls and ends by yielding its result.
+def bootstrap(f, stack=None):
+    if stack is None:
+        stack = []
+
+    # Run the outer call on an explicit stack and pass nested generators to it.
+    def wrappedfunc(*args, **kwargs):
+        if stack:
+            return f(*args, **kwargs)
+        value = f(*args, **kwargs)
+        try:
+            while isinstance(value, GeneratorType) or stack:
+                if isinstance(value, GeneratorType):
+                    stack.append(value)
+                    value = next(value)
+                else:
+                    stack.pop()
+                    if stack:
+                        value = stack[-1].send(value)
+            return value
+        finally:
+            stack.clear()
+
+    return wrappedfunc
+
+
+class SPFA:
+    # Allocate a weighted graph on vertices 0..n-1 for queue-based Bellman-Ford.
+    def __init__(self, n) -> None:
+        self.n = n
+        self.graph = defaultdict(list)
+        self.prev = [-1] * n
+        self.distance = [inf] * n
+
+    # Add an undirected edge by default. Use directed=True for a single arc.
+    def add_edge(self, u, v, weight=1, directed=False):
+        self.graph[u].append((v, weight))
+        if not directed:
+            self.graph[v].append((u, weight))
+
+    # Fill distance and prev from start in O(V + VE) worst case.
+    # Raise ValueError if a negative cycle is reachable from start.
+    def shortest_path(self, start):
+        n, graph = self.n, self.graph
+        dist, prev = [inf] * n, [-1] * n
+        dist[start] = 0
+        queue = deque([start])
+        queued = bytearray(n)
+        queued[start] = 1
+        length = [0] * n
+        while queue:
+            u = queue.popleft()
+            queued[u] = 0
+            for v, weight in graph.get(u, ()):
+                candidate = dist[u] + weight
+                if candidate < dist[v]:
+                    dist[v], prev[v] = candidate, u
+                    length[v] = length[u] + 1
+                    if length[v] >= n:
+                        raise ValueError("Reachable negative cycle")
+                    if not queued[v]:
+                        queue.append(v)
+                        queued[v] = 1
+        self.distance, self.prev = dist, prev
+
+    # Run from start and return (distance, path). Omit the path unless requested.
+    def query(self, start, end, need_path=False):
+        self.shortest_path(start)
+        return self.distance[end], self.get_path(end) if need_path else []
+
+    # After shortest_path, return the route to end or [] if unreachable.
+    def get_path(self, end):
+        if self.distance[end] == inf:
+            return []
+        route = []
+        while end != -1:
+            route.append(end)
+            end = self.prev[end]
+        return route[::-1]
+
+
+class Dijkstra:
+    # Allocate vertices 0..n-1. Set packed=True for nonnegative integer weights.
+    # This packs only heap entries. Large distances can make packed keys slower.
+    def __init__(self, n, *, packed=False) -> None:
+        if packed and (not isinstance(n, int) or n < 0):
+            raise ValueError("Packed Dijkstra requires a nonnegative integer vertex count")
+        self.n = n
+        self.graph = defaultdict(list)
+        self.packed = packed
+        self._csr = None
+
+    # Bind static CSR or CSR.weighted adjacency without copying edges. Keep it
+    # unchanged for the lifetime of this instance. Unweighted arcs cost one.
+    @classmethod
+    def from_csr(cls, graph, *, packed=False):
+        if graph.weights is not None and any(w < 0 for w in graph.weights):
+            raise ValueError("Dijkstra requires nonnegative weights")
+        result = cls(len(graph), packed=packed)
+        result._csr = graph
+        return result
+
+    # Reject out-of-range or noninteger vertex IDs before packing or indexing.
+    def _check_vertex(self, u):
+        if not isinstance(u, int) or not 0 <= u < self.n:
+            raise ValueError("Packed Dijkstra requires vertex IDs in [0, n)")
+
+    # Add u -> v. In packed mode use this method to validate every arc.
+    # Add the reverse separately for an undirected edge.
+    def add_edge(self, u, v, weight=1):
+        if self._csr is not None:
+            raise ValueError("Cannot modify static CSR adjacency")
+        if self.packed:
+            if not isinstance(weight, int):
+                raise TypeError("Packed Dijkstra requires integer weights")
+            self._check_vertex(u)
+            self._check_vertex(v)
+        if weight < 0:
+            raise ValueError("Dijkstra requires nonnegative weights")
+        self.graph[u].append((v, weight))
+
+    # Run the heap to exhaustion or to one settled target. Keep the unreachable
+    # marker integral during relaxations, even when distances exceed 32 bits.
+    def _run(self, src, target, save_path):
+        if self.packed:
+            self._check_vertex(src)
+        packed, graph, csr = self.packed, self.graph, self._csr
+        dist = [-1] * self.n
+        prev = [-1] * self.n if save_path else None
+        dist[src] = 0
+        bits = (self.n - 1).bit_length()
+        mask = (1 << bits) - 1
+        heap = [src] if packed else [(0, src)]
+        while heap:
+            if packed:
+                key = heappop(heap)
+                cost, u = key >> bits, key & mask
+            else:
+                cost, u = heappop(heap)
+            if cost != dist[u]:
+                continue
+            if u == target:
+                break
+            edges = graph.get(u, ()) if csr is None else csr.out_edges(u)
+            for v, weight in edges:
+                candidate = cost + weight
+                old = dist[v]
+                if (old < 0 and (packed or candidate < inf)) or candidate < old:
+                    dist[v] = candidate
+                    if save_path:
+                        prev[v] = u
+                    if packed:
+                        heappush(heap, (candidate << bits) | v)
+                    else:
+                        heappush(heap, (candidate, v))
+        return dist, prev
+
+    # Fill distance and prev from src in O(V + E log(E+1)). Unreachable = inf.
+    def shortest_path(self, src):
+        dist, self.prev = self._run(src, None, True)
+        for v, value in enumerate(dist):
+            if value < 0:
+                dist[v] = inf
+        self.distance = dist
+
+    # Return (distance, path) with [] unless requested. target_only=True stops
+    # when end is settled and leaves any earlier distance/prev tables intact.
+    def query(self, start, end, need_path=False, *, target_only=False):
+        if self.packed:
+            self._check_vertex(end)
+        if not target_only:
+            self.shortest_path(start)
+            return self.distance[end], self.get_path(end) if need_path else []
+        dist, prev = self._run(start, end, need_path)
+        if dist[end] < 0:
+            return inf, []
+        path = []
+        if need_path:
+            v = end
+            while v != -1:
+                path.append(v)
+                v = prev[v]
+            path.reverse()
+        return dist[end], path
+
+    # After shortest_path, return the route to end or [] if unreachable.
+    def get_path(self, end):
+        if self.packed:
+            self._check_vertex(end)
+        if self.distance[end] == inf:
+            return []
+        route = []
+        while end != -1:
+            route.append(end)
+            end = self.prev[end]
+        return route[::-1]
+
+
+class UnionFind:
+    # Allocate n singleton sets with indices 0..n-1.
+    def __init__(self, n: int):
+        self.parent = list(range(n))
+        self.size = [1] * n
+        self.n = n
+        self.component_count = n
+
+    # Return x's representative and shorten the path, amortized O(alpha(n)).
+    def find(self, x: int) -> int:
+        parent = self.parent
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    # Merge by size and return whether x and y previously belonged to distinct sets.
+    def union(self, x: int, y: int) -> bool:
+        x, y = self.find(x), self.find(y)
+        if x == y:
+            return False
+        if self.size[x] > self.size[y]:
+            x, y = y, x
+        self.parent[x] = y
+        self.size[y] += self.size[x]
+        self.component_count -= 1
+        return True
+
+    # Return whether indices x and y belong to the same component.
+    def is_connected(self, x: int, y: int) -> bool:
+        return self.find(x) == self.find(y)
+
+    # Return the current number of components in O(1).
+    def count(self):
+        return self.component_count
+
+
+class LCA:
+    # Allocate a zero-based tree. Build only the levels needed by its height.
+    def __init__(self, n) -> None:
+        self.n = n
+        self.m = n.bit_length()
+        self.depth = [inf] * n
+        self._up = [[-1] * n]
+        self._rows = None
+        self.graph = defaultdict(list)
+        self.child = defaultdict(list)
+
+    # Expose the old fa[v][k] table for readers. Materialize only on demand,
+    # keeping all n.bit_length() entries per row for existing callers.
+    @property
+    def fa(self):
+        if self._rows is None:
+            rows = [list(row) for row in zip(*self._up)]
+            missing = self.m - len(self._up)
+            if missing > 0:
+                last = self._up[-1]
+                for row in rows:
+                    top = row[-1]
+                    row.extend([last[top] if top >= 0 else -1] * missing)
+            self._rows = rows
+        return self._rows
+
+    # Double the jump distance in contiguous arrays in O(n log(height+2)).
+    def _lift(self, parent, height):
+        self._rows = None
+        self._up = [parent]
+        for _ in range(1, height.bit_length()):
+            parent = [parent[v] if v >= 0 else -1 for v in parent]
+            self._up.append(parent)
+
+    # Add one undirected tree edge before building the tables.
+    def add_edge(self, a, b):
+        self.graph[a].append(b)
+        self.graph[b].append(a)
+
+    # Root the tree at root and rebuild depth, child and fa in O(n log n).
+    def build(self, root):
+        self.depth = [inf] * self.n
+        self.child.clear()
+        self.depth[root] = 0
+        parent = [-1] * self.n
+        parent[root] = root
+        height = 0
+        queue = deque([root])
+        while queue:
+            u = queue.popleft()
+            for v in self.graph.get(u, ()):
+                if self.depth[v] == inf:
+                    self.child[u].append(v)
+                    self.depth[v] = self.depth[u] + 1
+                    queue.append(v)
+                    parent[v] = u
+                    height = self.depth[v]
+        self._lift(parent, height)
+
+    # After build, return the lowest common ancestor of a and b in O(log n).
+    def query(self, a, b):
+        if self.depth[a] == inf or self.depth[b] == inf:
+            raise ValueError("Build the tree from a root that reaches both vertices")
+        if self.depth[a] < self.depth[b]:
+            a, b = b, a
+        delta = self.depth[a] - self.depth[b]
+        while delta:
+            bit = delta & -delta
+            a = self._up[bit.bit_length() - 1][a]
+            delta -= bit
+        if a == b:
+            return a
+        for level in reversed(self._up):
+            if level[a] != level[b]:
+                a, b = level[a], level[b]
+        return self._up[0][a]
+
+    # After build, list vertices from a through b in O(log n + path length).
+    def get_path(self, a, b):
+        ancestor = self.query(a, b)
+        left, right = [], []
+        while a != ancestor:
+            left.append(a)
+            a = self._up[0][a]
+        while b != ancestor:
+            right.append(b)
+            b = self._up[0][b]
+        left.append(ancestor)
+        left.extend(reversed(right))
+        return left
+
+
+class LCA2(LCA):
+    # Use LCA's zero-based tree API and allocate entry and exit timestamps.
+    def __init__(self, n) -> None:
+        super().__init__(n)
+        self.tin = [-1] * n
+        self.tout = [-1] * n
+        self.T = 0
+
+    # After adding the tree edges, call dfs(root) to rebuild all data in O(n log n).
+    # For a subtree only, pass fa as its excluded parent.
+    def dfs(self, node, fa=-1):
+        self.T = 0
+        self.depth = [inf] * self.n
+        self.child.clear()
+        self.tin = [-1] * self.n
+        self.tout = [-1] * self.n
+        self.depth[node] = 0
+        parent = [-1] * self.n
+        parent[node] = node
+        height = 0
+        stack = [node]
+        while stack:
+            u = stack.pop()
+            if u < 0:
+                self.tout[~u] = self.T
+                self.T += 1
+                continue
+            self.tin[u] = self.T
+            self.T += 1
+            stack.append(~u)
+            for v in self.graph.get(u, ()):
+                if self.depth[v] == inf and v != fa:
+                    self.child[u].append(v)
+                    self.depth[v] = self.depth[u] + 1
+                    parent[v] = u
+                    height = max(height, self.depth[v])
+            stack.extend(reversed(self.child.get(u, ())))
+        self._lift(parent, height)
+
+    # Choose root after adding the tree edges. This also fills tin and tout.
+    def build(self, root):
+        self.dfs(root)
+
+    # After dfs, report in O(1) whether u is an ancestor of v, including equality.
+    def is_ancestor(self, u, v):
+        return 0 <= self.tin[u] <= self.tin[v] and self.tout[u] >= self.tout[v]
+
+    # After dfs, return the lowest common ancestor of x and y in O(log n).
+    def LCA(self, x, y):
+        return self.query(x, y)
+
+
+class Topsort_Directed:
+    # Allocate a directed graph on vertices 0..n-1 for topological sorting.
+    def __init__(self, n) -> None:
+        self.n = n
+        self.graph = defaultdict(set)
+        self.rgraph = defaultdict(set)
+        self.degree = [0] * n
+
+    # Register a -> b once, so a must precede b in the default order.
+    def add_edge(self, a, b):
+        if b not in self.graph[a]:
+            self.graph[a].add(b)
+            self.rgraph[b].add(a)
+            self.degree[b] += 1
+
+    # Return an O(V+E) topological order or [] on cycles. Use reverse=True for sinks first.
+    def sort(self, reverse=False):
+        self.d = self.degree[:]
+        order = [u for u in range(self.n) if self.d[u] == 0]
+        for u in order:
+            for v in self.graph[u]:
+                self.d[v] -= 1
+                if self.d[v] == 0:
+                    order.append(v)
+        if len(order) != self.n:
+            return []
+        if reverse:
+            order.reverse()
+        return order
+
+
+class TopSort_Tree:
+    # Allocate a zero-based undirected tree for bottom-up traversal.
+    def __init__(self, n) -> None:
+        self.n = n
+        self.graph = defaultdict(set)
+        self.parent = [-1] * n
+
+    # Add one undirected tree edge before calling sort.
+    def add_edge(self, a, b):
+        self.graph[a].add(b)
+        self.graph[b].add(a)
+
+    # Root the tree at root and return children before parents in O(n).
+    def sort(self, root):
+        self.parent = [-1] * self.n
+        order = [root]
+        for u in order:
+            for v in self.graph[u]:
+                if v != self.parent[u]:
+                    self.parent[v] = u
+                    order.append(v)
+        return order[::-1]
+
+
+# Pass a symmetric nonnegative weight matrix with inf for missing edges.
+# Return (length, vertices starting at r) for a shortest simple cycle through r,
+# omitting the repeated endpoint, or None if none exists. O(n^2) time, O(n) space.
+def shortest_cycle(G, r):
+    n = len(G)
+    dist = [inf] * n
+    parent = [-1] * n
+    branch = [-1] * n
+    seen = [False] * n
+    dist[r] = 0
+    branch[r] = r
+    for _ in range(n):
+        u = -1
+        best = inf
+        for i in range(n):
+            if not seen[i] and dist[i] < best:
+                best, u = dist[i], i
+        if u == -1:
+            break
+        seen[u] = True
+        for v, weight in enumerate(G[u]):
+            if best + weight < dist[v]:
+                dist[v] = best + weight
+                parent[v] = u
+                branch[v] = v if u == r else branch[u]
+
+    best = inf
+    for i in range(n):
+        for j in range(i + 1, n):
+            if parent[i] == j or parent[j] == i or branch[i] == branch[j]:
+                continue
+            length = dist[i] + dist[j] + G[i][j]
+            if length < best:
+                best, a, b = length, i, j
+    if best == inf:
+        return None
+    route = []
+    while a != r:
+        route.append(a)
+        a = parent[a]
+    route.append(r)
+    route.reverse()
+    while b != r:
+        route.append(b)
+        b = parent[b]
+    return best, route

@@ -21,7 +21,7 @@
 
 ### 标准 Dinic
 ```python
-from Templates.Dinic import Dinic
+from Templates.Graph.Dinic import Dinic
 g = Dinic(n)
 g.add_edge(u, v, cap)
 flow = g.max_flow(s, t)  # O(V²E)
@@ -37,7 +37,7 @@ flow = g.max_flow(s, t)  # O(V²E)
 
 ### 容量缩放版 Dinic (新加)
 ```python
-from Templates.Dinic_Optimized import DinicScaling
+from Templates.Graph.Dinic_Optimized import DinicScaling
 g = DinicScaling(n)
 g.add_edge(u, v, cap)
 flow = g.max_flow_scaling(s, t)  # O(VE log C)
@@ -75,14 +75,14 @@ flow = g.max_flow(s, t)
 ### 例子 1：普通竞赛题
 ```python
 # 最大流问题，n=100, m=200, 容量最大1000
-from Templates.Dinic import Dinic
+from Templates.Graph.Dinic import Dinic
 # ✅ 用标准版就够了
 ```
 
 ### 例子 2：网络流，容量特别大
 ```python
 # n=1000, m=5000, 容量最大10^9
-from Templates.Dinic_Optimized import DinicScaling
+from Templates.Graph.Dinic_Optimized import DinicScaling
 g = DinicScaling(n)
 # ... 添加边 ...
 flow = g.max_flow_scaling(s, t)  # ✅ 使用缩放版
@@ -91,7 +91,7 @@ flow = g.max_flow_scaling(s, t)  # ✅ 使用缩放版
 ### 例子 3：二部图匹配
 ```python
 # 二部图最大匹配
-from Templates.Dinic_Optimized import DinicScaling
+from Templates.Graph.Dinic_Optimized import DinicScaling
 g = DinicScaling(n)
 g.add_edge(u, v, 1)  # 所有容量=1
 g.add_edge(s, u, 1)  # 源到左侧
@@ -161,7 +161,7 @@ flow = g.max_flow(s, t)  # O(E√V) 极快
 
 ## 文件位置
 
-- **标准 Dinic**: `Templates/Dinic.py`
-- **优化 Dinic**: `Templates/Dinic_Optimized.py` ✨ (新增)
+- **标准 Dinic**: `Templates/Graph/Dinic.py`
+- **优化 Dinic**: `Templates/Graph/Dinic_Optimized.py` ✨ (新增)
 
 两个文件都包含完整测试用例和文档。

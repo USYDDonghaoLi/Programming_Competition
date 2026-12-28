@@ -1,21 +1,41 @@
-class fenwick_tree():
-    n = 1
-    data = [0 for i in range(n)]
+class fenwick_tree:
+    # Pass N >= 0 to allocate N zeroes in O(N) time and space.
     def __init__(self, N):
+        assert N >= 0
         self.n = N
-        self.data = [0 for i in range(N)]
+        self.data = [0] * N
+
+    # Copy numeric values from an iterable and build all partial sums in O(n).
+    @classmethod
+    def from_values(cls, values):
+        tree = cls(0)
+        data = tree.data = list(values)
+        n = tree.n = len(data)
+        for i in range(n):
+            parent = i | (i + 1)
+            if parent < n:
+                data[parent] += data[i]
+        return tree
+
+    # Add x at zero-based position p in [0, n) in O(log n).
     def add(self, p, x):
-        assert 0 <= p < self.n, "0 <= p < n, p = {0} , n = {1}".format(p, self.n)
+        if not 0 <= p < self.n:
+            raise IndexError("Fenwick index out of range")
         p += 1
         while p <= self.n:
             self.data[p - 1] += x
             p += p & -p
+
+    # Return the sum over [l, r) for 0 <= l <= r <= n in O(log n).
     def sum(self, l, r):
-        assert (0 <= l and l <= r and r <= self.n), "0 <= l <= r <= n, l = {0}, r = {1}, n = {2}".format(l, r, self.n)
+        assert 0 <= l <= r <= self.n
         return self.sum0(r) - self.sum0(l)
+
+    # Return the sum over [0, r) for 0 <= r <= n in O(log n).
     def sum0(self, r):
-        s = 0
+        assert 0 <= r <= self.n
+        total = 0
         while r > 0:
-            s += self.data[r - 1]
-            r -= r & -r
-        return s
+            total += self.data[r - 1]
+            r &= r - 1
+        return total

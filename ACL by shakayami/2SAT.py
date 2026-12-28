@@ -1,64 +1,57 @@
-def two_sat(n,clause):
-    answer=[0]*n
-    edges=[]
-    N=2*n
-    for s in clause:
-        i,f,j,g=s
-        edges.append((2*i+(0 if f else 1),2*j+(1 if g else 0)))
-        edges.append((2*j+(0 if g else 1),2*i+(1 if f else 0)))
-    M=len(edges)
-    start=[0]*(N+1)
-    elist=[0]*M
-    for e in edges:
-        start[e[0]+1]+=1
-    for i in range(1,N+1):
-        start[i]+=start[i-1]
-    counter=start[:]
-    for e in edges:
-        elist[counter[e[0]]]=e[1]
-        counter[e[0]]+=1
-    visited=[]
-    low=[0]*N
-    Ord=[-1]*N
-    ids=[0]*N
-    NG=[0,0]
-    def dfs(v):
-        stack=[(v,-1,0),(v,-1,1)]
+# Pass n >= 0 and clauses (i, f, j, g) meaning (x[i] == f) OR (x[j] == g).
+# Use zero-based indices and boolean flags. Return a satisfying list of booleans
+# or None if impossible, in O(n + number of clauses) time and space.
+def two_sat(n, clause):
+    assert n >= 0
+    N = 2 * n
+    adj = [[] for _ in range(N)]
+    for i, f, j, g in clause:
+        assert 0 <= i < n and 0 <= j < n
+        a = 2 * i + bool(f)
+        b = 2 * j + bool(g)
+        adj[a ^ 1].append(b)
+        adj[b ^ 1].append(a)
+
+    # Iterative Tarjan. Each active vertex owns one cursor, even for dense graphs.
+    order = [-1] * N
+    low = [0] * N
+    cursor = [0] * N
+    active = []
+    ids = [-1] * N
+    time = count = 0
+    for root in range(N):
+        if order[root] != -1:
+            continue
+        stack = [root]
         while stack:
-            v,bef,t=stack.pop()
-            if t:
-                if bef!=-1 and Ord[v]!=-1:
-                    low[bef]=min(low[bef],Ord[v])
-                    stack.pop()
-                    continue
-                low[v]=NG[0]
-                Ord[v]=NG[0]
-                NG[0]+=1
-                visited.append(v)
-                for i in range(start[v],start[v+1]):
-                    to=elist[i]
-                    if Ord[to]==-1:
-                        stack.append((to,v,0))
-                        stack.append((to,v,1))
-                    else:
-                        low[v]=min(low[v],Ord[to])
-            else:
-                if low[v]==Ord[v]:
-                    while(True):
-                        u=visited.pop()
-                        Ord[u]=N
-                        ids[u]=NG[1]
-                        if u==v:
-                            break
-                    NG[1]+=1
-                low[bef]=min(low[bef],low[v])
-    for i in range(N):
-        if Ord[i]==-1:
-            dfs(i)
-    for i in range(N):
-        ids[i]=NG[1]-1-ids[i]
-    for i in range(n):
-        if ids[2*i]==ids[2*i+1]:
+            v = stack[-1]
+            if order[v] == -1:
+                order[v] = low[v] = time
+                time += 1
+                active.append(v)
+            if cursor[v] < len(adj[v]):
+                u = adj[v][cursor[v]]
+                cursor[v] += 1
+                if order[u] == -1:
+                    stack.append(u)
+                elif ids[u] == -1 and order[u] < low[v]:
+                    low[v] = order[u]
+                continue
+            stack.pop()
+            if low[v] == order[v]:
+                while True:
+                    u = active.pop()
+                    ids[u] = count
+                    if u == v:
+                        break
+                count += 1
+            if stack and low[v] < low[stack[-1]]:
+                low[stack[-1]] = low[v]
+
+    # The literal in the earlier sink component can be made true.
+    answer = []
+    for i in range(0, N, 2):
+        if ids[i] == ids[i + 1]:
             return None
-        answer[i]=(ids[2*i]<ids[2*i+1])
+        answer.append(ids[i + 1] < ids[i])
     return answer

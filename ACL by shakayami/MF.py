@@ -1,96 +1,181 @@
 from collections import deque
+
+
+class _MFArc:
+    __slots__ = ("to", "rev", "cap")
+
+    # Store a residual arc whose reverse is at g[to][rev].
+    def __init__(self, to, rev, cap):
+        self.to = to
+        self.rev = rev
+        self.cap = cap
+
+    # Retain arc["cap"] and similar field reads for older contest code.
+    def __getitem__(self, field):
+        if field not in self.__slots__:
+            raise KeyError(field)
+        return getattr(self, field)
+
+    # Support legacy field updates. Keep reverse arcs consistent when editing directly.
+    def __setitem__(self, field, value):
+        if field not in self.__slots__:
+            raise KeyError(field)
+        setattr(self, field, value)
+
+
 class mf_graph:
-    n=1
-    g=[[] for i in range(1)]
-    pos=[]
-    def __init__(self,N):
-        self.n=N
-        self.g=[[] for i in range(N)]
-        self.pos=[]
-    def add_edge(self,From,To,cap):
-        assert 0<=From and From<self.n
-        assert 0<=To and To<self.n
-        assert 0<=cap
-        m=len(self.pos)
-        self.pos.append((From,len(self.g[From])))
-        self.g[From].append({"to":To,"rev":len(self.g[To]),"cap":cap})
-        self.g[To].append({"to":From,"rev":len(self.g[From])-1,"cap":0})
-        return m
-    def get_edge(self,i):
-        m=len(self.pos)
-        assert 0<=i and i<m
-        _e=self.g[self.pos[i][0]][self.pos[i][1]]
-        _re=self.g[_e["to"]][_e["rev"]]
-        return {"from":self.pos[i][0],
-                "to":_e["to"],
-                "cap":_e["cap"]+_re["cap"],
-                "flow":_re["cap"]}
+    # Pass N >= 0 to build an empty directed network on vertices [0, N) in O(N).
+    # Set shared=True to combine long common path prefixes during augmentation.
+    def __init__(self, N, shared=False):
+        self._shared = shared
+        assert N >= 0
+        self.n = N
+        self.g = [[] for _ in range(N)]
+        self.pos = []
+
+    # Append From -> To with integer cap >= 0. Return its zero-based ID in amortized O(1).
+    def add_edge(self, From, To, cap):
+        assert 0 <= From < self.n and 0 <= To < self.n and cap >= 0
+        index = len(self.g[From])
+        reverse = len(self.g[To]) + (From == To)
+        self.pos.append((From, index))
+        self.g[From].append(_MFArc(To, reverse, cap))
+        self.g[To].append(_MFArc(From, index, 0))
+        return len(self.pos) - 1
+
+    # Pass a valid edge ID to get a snapshot of its endpoints, capacity and flow in O(1).
+    def get_edge(self, i):
+        assert 0 <= i < len(self.pos)
+        src, index = self.pos[i]
+        edge = self.g[src][index]
+        flow = self.g[edge.to][edge.rev].cap
+        return {"from": src, "to": edge.to, "cap": edge.cap + flow, "flow": flow}
+
+    # Return snapshots of all original edges in insertion order in O(E).
     def edges(self):
-        m=len(self.pos)
-        result=[]
-        for i in range(m):
-            result.append(self.get_edge(i))
-        return result
-    def change_edge(self,i,new_cap,new_flow):
-        m=len(self.pos)
-        assert 0<=i and i<m
-        assert 0<=new_flow and new_flow<=new_cap
-        _e=self.g[self.pos[i][0]][self.pos[i][1]]
-        _re=self.g[_e["to"]][_e["rev"]]
-        _e["cap"]=new_cap-new_flow
-        _re["cap"]=new_flow
-    def flow(self,s,t,flow_limit=(1<<63)-1):
-        assert 0<=s and s<self.n
-        assert 0<=t and t<self.n
-        level=[0 for i in range(self.n)]
-        Iter=[0 for i in range(self.n)]
-        que=deque([])
-        def bfs():
-            for i in range(self.n):level[i]=-1
-            level[s]=0
-            que=deque([])
-            que.append(s)
-            while(len(que)>0):
-                v=que.popleft()
-                for e in self.g[v]:
-                    if e["cap"]==0 or level[e["to"]]>=0:continue
-                    level[e["to"]]=level[v]+1
-                    if e["to"]==t:return
-                    que.append(e["to"])
-        def dfs(func,v,up):
-            if (v==s):return up
-            res=0
-            level_v=level[v]
-            for i in range(Iter[v],len(self.g[v])):
-                e=self.g[v][i]
-                if (level_v<=level[e["to"]] or self.g[e["to"]][e["rev"]]["cap"]==0):continue
-                d=func(func,e["to"],min(up-res,self.g[e["to"]][e["rev"]]["cap"]))
-                if d<=0:continue
-                self.g[v][i]["cap"]+=d
-                self.g[e["to"]][e["rev"]]["cap"]-=d
-                res+=d
-                if res==up:return res
-            level[v]=self.n
-            return res
-        flow=0
-        while(flow<flow_limit):
-            bfs()
-            if level[t]==-1:break
-            for i in range(self.n):Iter[i]=0
-            while(flow<flow_limit):
-                f=dfs(dfs,t,flow_limit-flow)
-                if not(f):break
-                flow+=f
-        return flow
-    def min_cut(self,s):
-        visited=[False for i in range(self.n)]
-        que=deque([])
-        que.append(s)
-        while(len(que)>0):
-            p=que.popleft()
-            visited[p]=True
-            for e in self.g[p]:
-                if e["cap"] and not(visited[e["to"]]):
-                    visited[e["to"]]=True
-                    que.append(e["to"])
-        return visited
+        return [self.get_edge(i) for i in range(len(self.pos))]
+
+    # Set edge i to 0 <= new_flow <= new_cap in O(1). Keep flow conservation
+    # at internal vertices when changing several edges before another flow call.
+    def change_edge(self, i, new_cap, new_flow):
+        assert 0 <= i < len(self.pos) and 0 <= new_flow <= new_cap
+        src, index = self.pos[i]
+        edge = self.g[src][index]
+        edge.cap = new_cap - new_flow
+        self.g[edge.to][edge.rev].cap = new_flow
+
+    # Reset flow to zero in O(E) while preserving all edge IDs and capacities.
+    def reset_flow(self):
+        for u, index in self.pos:
+            edge = self.g[u][index]
+            reverse = self.g[edge.to][edge.rev]
+            edge.cap += reverse.cap
+            reverse.cap = 0
+
+    # Send one blocking flow iteratively, merging updates along common prefixes.
+    # Store the outstanding request at each parent until its child returns.
+    def _shared_block(self, s, t, limit, level, cursor):
+        graph = self.g
+        if limit == float("inf"):
+            limit = sum(edge.cap for edge in graph[s])
+        remaining = limit
+        path = []
+        u = s
+        while True:
+            if u == t:
+                remaining = 0
+            elif remaining > 0:
+                row = graph[u]
+                i = cursor[u]
+                while i < len(row):
+                    edge = row[i]
+                    if edge.cap and level[edge.to] == level[u] + 1:
+                        break
+                    i += 1
+                cursor[u] = i
+                if i < len(row):
+                    path.append((u, edge, remaining))
+                    remaining = min(remaining, edge.cap)
+                    u = edge.to
+                    continue
+                level[u] = -1
+            if not path:
+                return limit - remaining
+            # No deeper vertex can use this incoming arc in the level graph.
+            u, edge, parent = path.pop()
+            sent = min(parent, edge.cap) - remaining
+            remaining = parent - sent
+            edge.cap -= sent
+            graph[edge.to][edge.rev].cap += sent
+
+    # For distinct vertices s, t, send and return up to flow_limit additional units.
+    # None removes the limit. Iterative Dinic mutates residual capacities in O(V^2 E).
+    def flow(self, s, t, flow_limit=None):
+        assert 0 <= s < self.n and 0 <= t < self.n and s != t
+        graph = self.g
+        if flow_limit is None:
+            flow_limit = sum(edge.cap for edge in graph[s])
+        assert flow_limit >= 0
+        total = 0
+        while total < flow_limit:
+            level = [-1] * self.n
+            level[s] = 0
+            queue = deque([s])
+            while queue and level[t] == -1:
+                v = queue.popleft()
+                for edge in graph[v]:
+                    u = edge.to
+                    if edge.cap and level[u] == -1:
+                        level[u] = level[v] + 1
+                        queue.append(u)
+            if level[t] == -1:
+                break
+
+            # Cursors advance monotonically until the next BFS.
+            cursor = [0] * self.n
+            if self._shared:
+                remaining = flow_limit if flow_limit == float("inf") else flow_limit - total
+                total += self._shared_block(s, t, remaining, level, cursor)
+                continue
+            path = [s]
+            while path and total < flow_limit:
+                v = path[-1]
+                if v == t:
+                    push = flow_limit - total
+                    path.pop()
+                    for u in path:
+                        push = min(push, graph[u][cursor[u]].cap)
+                    for u in path:
+                        edge = graph[u][cursor[u]]
+                        edge.cap -= push
+                        graph[edge.to][edge.rev].cap += push
+                    total += push
+                    path = [s]
+                    continue
+                while cursor[v] < len(graph[v]):
+                    edge = graph[v][cursor[v]]
+                    u = edge.to
+                    if edge.cap and level[u] == level[v] + 1:
+                        path.append(u)
+                        break
+                    cursor[v] += 1
+                else:
+                    level[v] = -1
+                    path.pop()
+        return total
+
+    # Return residual reachability from s in O(V + E). After unrestricted
+    # flow(s, t), True marks the source side of a minimum cut.
+    def min_cut(self, s):
+        assert 0 <= s < self.n
+        seen = [False] * self.n
+        seen[s] = True
+        queue = deque([s])
+        while queue:
+            v = queue.popleft()
+            for edge in self.g[v]:
+                u = edge.to
+                if edge.cap and not seen[u]:
+                    seen[u] = True
+                    queue.append(u)
+        return seen
