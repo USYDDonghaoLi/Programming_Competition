@@ -12,74 +12,65 @@
 
 namespace cp {
 
-// Embedded so each Mo header also works as a standalone contest snippet.
-#ifndef CP_MO_SORT_IDS_HPP
-#define CP_MO_SORT_IDS_HPP
 namespace mo_detail {
-// Sort IDs by an unsigned key in [0, limit]. Optional LSD radix sorting uses
-// an extra q records and 2048 counters. Small batches use comparison sorting.
+// Sort static query IDs by an unsigned snake key in [0, limit]. For large
+// batches, store keys once and scatter only IDs between two 32-bit arrays.
+// With 32-bit keys this uses 12 bytes per query, plus 8 KiB of counters.
 template<class Key, class MakeKey>
-std::vector<int> sorted_ids(int q, Key limit, MakeKey make_key, bool radix) {
-    struct Item { Key key; int id; };
-    std::vector<Item> order;
-    order.reserve(q);
-    for (int i = 0; i < q; ++i) order.push_back({make_key(i), i});
-    if (radix && q >= 1024) {
-        std::vector<Item> tmp(q);
-        for (int shift = 0; limit; shift += 11, limit >>= 11) {
-            int count[2048] = {};
-            // Extract one digit without touching the query array.
-            auto digit = [shift](Key x) { return static_cast<int>((x >> shift) & 2047); };
-            for (const auto& item : order) ++count[digit(item.key)];
-            int offset = 0;
-            for (int& x : count) {
-                const int size = x;
-                x = offset;
-                offset += size;
-            }
-            for (const auto& item : order) tmp[count[digit(item.key)]++] = item;
-            order.swap(tmp);
-        }
-    } else {
+std::vector<int> static_order(int q, Key limit, MakeKey make_key, bool radix) {
+    std::vector<int> ids(q);
+    if (!limit) {
+        std::iota(ids.begin(), ids.end(), 0);
+        return ids;
+    }
+    if (!radix || q < 1024) {
+        struct Item { Key key; int id; };
+        std::vector<Item> order;
+        order.reserve(q);
+        for (int i = 0; i < q; ++i) order.push_back({make_key(i), i});
         std::sort(order.begin(), order.end(), [](const Item& a, const Item& b) {
             return a.key < b.key;
         });
+        for (int i = 0; i < q; ++i) ids[i] = order[i].id;
+        return ids;
     }
-    std::vector<int> ids(q);
-    for (int i = 0; i < q; ++i) ids[i] = order[i].id;
+
+    std::vector<Key> keys(q);
+    std::vector<int> tmp(q);
+    for (int i = 0; i < q; ++i) keys[i] = make_key(i);
+    // Each digit's histogram is independent of the preceding permutation.
+    // Scan the keys sequentially and use input order for the first pass.
+    for (int shift = 0; limit; shift += 11, limit >>= 11) {
+        int count[2048] = {};
+        auto digit = [shift](Key key) { return (key >> shift) & 2047u; };
+        for (Key key : keys) ++count[digit(key)];
+        int offset = 0;
+        for (int& x : count) {
+            const int size = x;
+            x = offset;
+            offset += size;
+        }
+        if (!shift) {
+            for (int i = 0; i < q; ++i) ids[count[digit(keys[i])]++] = i;
+        } else {
+            for (int i : ids) tmp[count[digit(keys[i])]++] = i;
+            ids.swap(tmp);
+        }
+    }
     return ids;
 }
-
-// Sort by left block, then by alternating right endpoint. Use the actual
-// endpoint span for both the origin and the key range.
-template<class GetRange>
-std::vector<int> range_order(int q, int origin, int end, int width, GetRange range, bool radix) {
-    const auto span = static_cast<std::uint64_t>(end - origin);
-    const auto limit = (span / width + 1) * (span + 1) - 1;
-    // Use a smaller record when all encoded keys fit in 32 bits.
-    auto build = [&](auto max_key) {
-        using Key = decltype(max_key);
-        return sorted_ids(q, max_key, [&](int i) {
-            const auto [l, r] = range(i);
-            const int block = (l - origin) / width;
-            return static_cast<Key>(block * (span + 1) + ((block & 1) ? end - r : r - origin));
-        }, radix);
-    };
-    if (limit <= UINT32_MAX) return build(static_cast<std::uint32_t>(limit));
-    return build(limit);
-}
 }  // namespace mo_detail
-#endif  // CP_MO_SORT_IDS_HPP
 
 // Process zero-based ranges [l,r) using four callbacks taking indices and a snapshot
 // callback taking no arguments. Start and finish empty. Return answers in input order.
-// O(q log q) sorting and O(n sqrt(q)+q) moves at width=0. Set a positive
-// width to override it. Use radix=true for fixed-pass sorting with O(q) scratch.
+// At width=0 use O(n sqrt(q)+q) moves. A positive width overrides the estimate.
+// Use stable radix passes for q >= 1024. Set radix=false for O(q log q)
+// comparison sorting. Both strategies use O(q) space. Tied keys may reorder.
 template<class AddLeft, class AddRight, class RemoveLeft, class RemoveRight, class Answer,
          std::enable_if_t<std::is_invocable_v<Answer&>, int> = 0>
 auto mo_queries(int n, const std::vector<std::pair<int,int>>& queries,
                 AddLeft add_left, AddRight add_right, RemoveLeft remove_left,
-                RemoveRight remove_right, Answer answer, int width = 0, bool radix = false) {
+                RemoveRight remove_right, Answer answer, int width = 0, bool radix = true) {
     using Value = std::decay_t<decltype(answer())>;
     const int q = static_cast<int>(queries.size());
     std::vector<Value> result(q);
@@ -101,8 +92,21 @@ auto mo_queries(int n, const std::vector<std::pair<int,int>>& queries,
         width = std::max(1, static_cast<int>((end - origin) / std::sqrt(q)));
         if (min_right == end || longest <= width) width = 1;
     }
-    const auto order = mo_detail::range_order(q, origin, end, width,
-                                              [&](int i) { return queries[i]; }, radix);
+    // A fixed right endpoint needs only the block number as its sort key.
+    const std::uint64_t stride = std::uint64_t(end - min_right) + 1;
+    const auto limit = (std::uint64_t((end - origin) / width) + 1) * stride - 1;
+    // Keep narrow keys whenever the full encoded range fits in 32 bits.
+    auto build = [&](auto max_key) {
+        using Key = decltype(max_key);
+        return mo_detail::static_order(q, max_key, [&](int i) {
+            const auto [l, r] = queries[i];
+            const int block = (l - origin) / width;
+            const int right = (block & 1) ? end - r : r - min_right;
+            return static_cast<Key>(block * stride + right);
+        }, radix);
+    };
+    const auto order = limit <= UINT32_MAX
+        ? build(static_cast<std::uint32_t>(limit)) : build(limit);
     int lo = origin, hi = origin;
     for (int id : order) {
         const auto [l, r] = queries[id];
@@ -123,7 +127,7 @@ auto mo_queries(int n, const std::vector<std::pair<int,int>>& queries,
 // Use side-independent add(i) and remove(i) on the same external window state.
 template<class Add, class Remove, class Answer>
 auto mo_queries(int n, const std::vector<std::pair<int,int>>& queries,
-                Add add, Remove remove, Answer answer, int width = 0, bool radix = false) {
+                Add add, Remove remove, Answer answer, int width = 0, bool radix = true) {
     return mo_queries(n, queries, add, add, remove, remove, answer, width, radix);
 }
 
@@ -222,7 +226,7 @@ auto frequency_sums(const std::vector<T>& a, const std::vector<std::pair<int,int
 template<class T, class Contribution>
 auto mo_frequency_sums(const std::vector<T>& a, const std::vector<std::pair<int,int>>& queries,
                        Contribution contribution, bool cache_deltas = false,
-                       int width = 0, bool radix = false) {
+                       int width = 0, bool radix = true) {
     using Value = std::decay_t<decltype(contribution(std::declval<T>(), 0))>;
     if (queries.empty()) return std::vector<Value>{};
     std::vector<T> keys(a);
@@ -238,11 +242,11 @@ auto mo_frequency_sums(const std::vector<T>& a, const std::vector<std::pair<int,
 // mo_frequency_sums, including the optional cache for pure contributions.
 // Two stable passes cost O(n + 65536) time and extra space.
 // Only equality matters for IDs, so signed keys can be grouped in unsigned order.
-// Pass radix=true to radix-sort the queries as well as the values.
+// Pass radix=false to comparison-sort the queries while still radix-sorting values.
 template<class T, class Contribution>
 auto mo_frequency_sums_radix(const std::vector<T>& a, const std::vector<std::pair<int,int>>& queries,
                              Contribution contribution, bool cache_deltas = false,
-                             int width = 0, bool radix = false) {
+                             int width = 0, bool radix = true) {
     static_assert(std::is_integral_v<T> && sizeof(T) <= 4, "Expected integers up to 32 bits");
     using Value = std::decay_t<decltype(contribution(std::declval<T>(), 0))>;
     if (queries.empty()) return std::vector<Value>{};

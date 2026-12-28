@@ -270,7 +270,7 @@ ft.release_updates()
 | No. | Template | Usage | Complexity |
 |---|---|---|---|
 | 5 | [离线区间去重](Offline/Offline%20Distinct.py) | `offline_distinct(a, queries)` 返回每段中不同元素的数量，答案与输入同序。只求去重时优先用它。 | 期望 O((n+q) log(n+2)) |
-| 5 | [莫队](Offline/Mo.py) | `mo_frequency_sums(a, queries, contribution)` 汇总每种值的频次贡献。通用入口 `mo_queries(n, queries, add, remove, answer)` 的增删回调接收下标，可指定左端专用回调。 | 排序 O(q log q)，常用块长下移动 O(n√q + q) 次 |
+| 5 | [莫队](Offline/Mo.py) | `mo_queries(n, queries, add, remove, answer)` 沿用单参数回调。省略 `answer` 时，增删函数接收 `(i, total)` 并返回新的累计值。两种形式均支持左端专用回调。`mo_frequency_sums` 自动使用返回值形式。 | 排序 O(q log q)，常用块长下移动 O(n√q + q) 次 |
 | 7 | [数位 DP](DP/Digit%20DP.py) | `DigitDP(initial, step, accept, mod=None)` 提供 `count_up_to(high)` 和 `count_range(low, high)`。超长上界传十进制字符串。 | D 位、S 个状态，O(10DS) 次转移 |
 | 8 | [单调斜率优化](Data%20Structures/Convex%20Hull%20Trick.py) | `ConvexHullTrick(maximize=False)` 要求查询 x 不递减。求最小值时插入斜率不递增，求最大值时不递减。 | 插入、查询均摊 O(1) |
 | 8 | [李超树](Data%20Structures/Li%20Chao%20Tree.py) | `LiChaoTree(xs, maximize=False)` 预先传入所有可能查询的横坐标，之后斜率和查询顺序任意。两种结构都用 `add_line(m, b)` 和 `query(x)`，空集合返回 `None`。 | d 种横坐标，插入、查询 O(log(d+1)) |
@@ -285,7 +285,7 @@ ft.release_updates()
 
 ### 容易用错的地方
 
-- **莫队**　频次回调需满足 `contribution(value, 0) == 0`。例如按值乘以频次平方求和，可以传 `lambda value, count: value * count * count`。自定义窗口初始应为空，返回答案时要保存当前值，避免所有答案引用同一可变对象。
+- **莫队**　频次回调需满足 `contribution(value, 0) == 0`。例如按值乘以频次平方求和，可以传 `lambda value, count: value * count * count`。若答案是不可变的单个累计值，区间和可写成 `mo_queries(n, queries, lambda i, s: s + a[i], lambda i, s: s - a[i], initial=0)`。空窗口的初始值默认为 0。需要独立快照时保留 `answer()` 和单参数回调。两种形式都从空窗口出发，处理完后清空窗口。
 - **数位 DP**　`step(state, digit)` 返回可哈希的新状态，返回 `None` 代表舍弃这条路径。`accept(state)` 决定该数是否计入。跳过前导零，整数 0 单独读入一位 0。按数位和整除 d 计数可用 `DigitDP(0, lambda s, x: (s + x) % d, lambda s: s == 0, mod)`，只计正整数时从 1 开始。
 - **主席树**　静态区间第 k 小用 `tree = PersistentSegmentTree.from_prefixes(a)` 后调用 `tree.kth_value(left, right, k)`。直接对两个版本用 `kth` 时，各位置的频次差必须非负。节点和默认存为有符号 64 位整数，可能溢出时用 `PersistentSegmentTree(n, bigints=True)`。
 - **后缀自动机**　追加后首次命中非空模式的次数查询需要 O(n) 重建缓存。尽量批量追加后再查次数。空模式出现 n+1 次。

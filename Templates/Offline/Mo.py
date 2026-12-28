@@ -5,13 +5,16 @@ from sys import maxsize
 
 
 # Supply q ranges [left, right) in [0, n] and an initially empty window.
-# add(i) and remove(i) update its state by index. Pass separate left callbacks
-# for order-sensitive results. answer() must return a snapshot, not a mutable view.
+# With answer(), add(i) and remove(i) update external state. Return a snapshot.
+# Without answer(), use add(i, total) and remove(i, total) returning the new
+# immutable total. Pass initial=... for the empty window (default 0).
+# Separate left callbacks follow the same convention for order-sensitive results.
 # Set block_size to override the width derived from the covered span.
 # Return results in input order and empty the window. Sorting costs O(q log q).
 # With block width B the scan uses O(q*B + n*ceil(n/B)) moves and O(q) space.
 def mo_queries(
-    n, queries, add, remove, answer, *, add_left=None, remove_left=None, block_size=None
+    n, queries, add, remove, answer=None, *, add_left=None, remove_left=None,
+    block_size=None, initial=0
 ):
     if n < 0 or (block_size is not None and
                  (not isinstance(block_size, int) or block_size < 1)):
@@ -41,6 +44,8 @@ def mo_queries(
         if right - left > longest:
             longest = right - left
     if not longest:
+        if answer is None:
+            return [initial] * q
         return [answer() for _ in range(q)]
 
     span = end - origin
@@ -50,12 +55,12 @@ def mo_queries(
         width = 1
 
     # Keep the entire sort key in one machine integer on PyPy when possible.
-    stride = span + 1
+    stride = end - min_right + 1
     if (span // width + 1) * stride * q <= maxsize:
         order = []
         for i, (left, right) in enumerate(queries):
             block = (left - origin) // width
-            r = end - right if block & 1 else right - origin
+            r = end - right if block & 1 else right - min_right
             order.append((block * stride + r) * q + i)
         order.sort()
         for j, code in enumerate(order):
@@ -71,6 +76,34 @@ def mo_queries(
 
     result = [None] * q
     lo = hi = origin
+    # Dispatch once. Keep the accumulator local and avoid per-move wrappers.
+    if answer is None:
+        total = initial
+        for i in order:
+            left, right = queries[i]
+            if lo == hi or right <= lo or hi <= left or left == right:
+                while hi > lo:
+                    hi -= 1
+                    total = remove(hi, total)
+                lo = hi = left
+            while lo > left:
+                lo -= 1
+                total = add_left(lo, total)
+            while hi < right:
+                total = add(hi, total)
+                hi += 1
+            while lo < left:
+                total = remove_left(lo, total)
+                lo += 1
+            while hi > right:
+                hi -= 1
+                total = remove(hi, total)
+            result[i] = total
+        while hi > lo:
+            hi -= 1
+            total = remove(hi, total)
+        return result
+
     for i in order:
         left, right = queries[i]
         if lo == hi or right <= lo or hi <= left or left == right:
@@ -111,11 +144,6 @@ def mo_frequency_sums(values, queries, contribution, *, cache_deltas=False, bloc
     index = {}
     ids = [index.setdefault(value, len(index)) for value in values]
     counts = [0] * len(index)
-    total = 0
-
-    # Read the current range aggregate in O(1) without changing counts.
-    def answer():
-        return total
 
     if cache_deltas:
         for key in ids:
@@ -133,41 +161,41 @@ def mo_frequency_sums(values, queries, contribution, *, cache_deltas=False, bloc
         del index
 
         # Advance this key by one frequency and consume the corresponding delta.
-        def add_cached(i):
-            nonlocal total
+        def add_cached(i, total):
             key = ids[i]
             pos = counts[key]
             total += deltas[pos]
             counts[key] = pos + 1
+            return total
 
         # Undo the last delta for this key.
-        def remove_cached(i):
-            nonlocal total
+        def remove_cached(i, total):
             key = ids[i]
             pos = counts[key] - 1
             total -= deltas[pos]
             counts[key] = pos
+            return total
 
-        return mo_queries(len(ids), queries, add_cached, remove_cached, answer,
+        return mo_queries(len(ids), queries, add_cached, remove_cached,
                           block_size=block_size)
     del index
 
     # Insert the element at index i and update only its contribution.
-    def add(i):
-        nonlocal total
+    def add(i, total):
         value = values[i]
         key = ids[i]
         count = counts[key]
         total += contribution(value, count + 1) - contribution(value, count)
         counts[key] = count + 1
+        return total
 
     # Remove one active occurrence at index i and undo its marginal contribution.
-    def remove(i):
-        nonlocal total
+    def remove(i, total):
         value = values[i]
         key = ids[i]
         count = counts[key]
         total += contribution(value, count - 1) - contribution(value, count)
         counts[key] = count - 1
+        return total
 
-    return mo_queries(len(values), queries, add, remove, answer, block_size=block_size)
+    return mo_queries(len(values), queries, add, remove, block_size=block_size)

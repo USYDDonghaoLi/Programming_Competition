@@ -210,7 +210,7 @@ int coefficient = cp::bostan_mori({0,1}, {1,-1,-1}, k, multiply);
 | C++17 | Python source | Usage |
 |---|---|---|
 | [offline_distinct](Offline/offline_distinct.hpp) | `Offline Distinct.py` | `offline_distinct(a,queries)` 按原顺序返回每段的不同值个数。用上次出现位置和树状数组处理。 |
-| [mo_queries](Offline/mo.hpp) | `Mo.py` | 莫队回调接收下标，支持左右端分开维护。按频次求贡献可用 `mo_frequency_sums(a,queries,f)`，要求 `f(x,0)=0`。 |
+| [mo_queries](Offline/mo.hpp) | `Mo.py` | 回调接收下标，支持左右端分开维护。普通莫队默认对至少 1024 条查询用基数排序，每趟只搬运下标。32 位键的排序空间约为 12q 字节加 8 KiB，64 位键约为 16q 字节加 8 KiB。传 `mo_queries(n,queries,add,remove,answer,0,false)` 可指定比较排序。相同排序键的处理次序可能变化，答案按输入顺序返回。按频次求贡献可用 `mo_frequency_sums(a,queries,f)`，要求 `f(x,0)=0`。 |
 | [dominance_counts_3d](Offline/cdq.hpp) | `CDQ.py` | 输入三维点数组。统计三个坐标分别不大于当前点的点数，默认排除自身，计入其他重复点。 |
 | [DigitDP](DP/digit_dp.hpp) | `Digit DP.py` | `DigitDP<Mod>(states,initial,step,accept)` 预计算转移，拒绝时返回 -1。`count_range(low,high)` 接受十进制字符串，0 消耗一个真实数字。相同规则下多次查询可先 `dp.prepare_suffix(D)`，用 O(10SD) 时间、O(SD) 空间预处理，D 位以内每次 O(10D)。更长的界限使用滚动数组，传 0 释放缓存。精确模式下所有状态的后缀计数也要能放进 Count。 |
 | [sos_transform](DP/sos_dp.hpp) | `SOS DP.py` | `sos_transform` 原地子集或超集变换。`bitwise_convolution` 做 OR 或 AND，`subset_convolution` 做不相交子集卷积。自乘时两次传同一向量以共享变换表，模运算还会合并对称乘积。`fwht(a,inverse)` 和 `xor_convolution(a,b)` 支持精确整数或奇模数，长度为正的 2 的幂。 |
