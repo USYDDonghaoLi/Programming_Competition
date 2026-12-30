@@ -10,6 +10,23 @@ Python 模板只用标准库，按整份文件复制，保留顶部导入和辅�
 
 [专项优化与开关](#专项优化与开关) · [三批升级与可选扩展](#三批升级与可选扩展) · [18 组双语新增模板](#双语新增模板) · [模卷积与形式幂级数](#模卷积与形式幂级数) · [Linux PyPy3 的 16 项优化](#linux-pypy3-优化) · [PyPy3 优化和递归深度](#pypy3-与递归深度) · [查看 15 项进阶接口](#进阶接口速查) · [直接查看离线查询、数位 DP、可持久化结构等新增模板](#新增模板速查)
 
+## 树上莫队与重链剖分
+
+[树上莫队](Offline/Tree%20Mo.py) 可直接传邻接表，保留 `tree_mo(adj, queries, add, remove, answer)`。询问为从 0 开始的点对，包含两个端点和 LCA。回调维护与顺序无关的统计量，初始为空，正常返回后恢复为空。答案按输入顺序返回。需要查询参数时传 `indexed=True`，此时调用 `answer(i)`，i 为原始询问编号。`values=labels` 让增删回调直接收到点权。
+
+已有 [HLD](Graph/HLD.py) 时可用 `tree_mo_hld`，沿重链连续移动。只建一次树且不再访问邻接表时可选剥叶模式。需要反复建树时用 `HLD(n)`。下面的调用需要同时复制两份模板。
+
+```python
+tree = HLD(n, peel=True)
+for u, v in edges:
+    tree.add_edge(u, v)
+tree.build(0)
+result = tree_mo_hld(tree, queries, add, remove, answer, indexed=True, values=labels)
+```
+
+- `light_first=False` 可以关闭轻子树优先排序，重链的存储位置不变。可用 `block_size` 指定块宽。实际收益取决于树形和询问分布。
+- 统计路径上出现次数位于闭区间的标签种数，可用 `tree_mo_frequency(adj, labels, bands)` 或 `tree_mo_frequency_hld(tree, labels, bands)`。每条询问为 `(u, v, lo, hi)`，需要 `1 <= lo <= hi <= n`，标签为 `[0,n]` 内的整数。其他统计量请使用普通回调。
+
 ## 专项优化与开关
 
 编号与下方 [18 组双语模板](#双语新增模板) 一致。原有调用方式继续生效，下面列出默认行为及新增参数。另见 [GCC 版用法](../C%2B%2B%20Template/README.md#专项优化与开关)。
@@ -30,7 +47,7 @@ Python 模板只用标准库，按整份文件复制，保留顶部导入和辅�
 | 12 | 圆方树 | 森林构建后释放原图和 DFS 临时数组，再建立查询索引。 | 构造后仍能直接读 `adj`。 |
 | 13 | Dial | 边权上限 ≤ 62 时用一个非负机器整数标记活跃桶并跳过空距离。更大上限使用循环桶。 | 0/1 权可直接使用 `zero_one_bfs`。 |
 | 14 | 矩形并 | 自底向上更新覆盖长度和段数，默认按需计算跨度。 | `rectangle_union(rectangles,cache_spans=True)` 额外缓存每个树节点的跨度，空间 O(n)。普通坐标优先用默认值。 |
-| 15 | 树上莫队 | 按实际树高建 LCA 表。 | 浅树可节省大量表项，链形树仍需 O(n log n) 空间。 |
+| 15 | 树上莫队 | 欧拉序按需建倍增表，纯链使用区间莫队。 | 传入已构建的 HLD 可省去倍增表，额外空间 O(n+q)。 |
 | 16 | SWAG | `front()` 直接查看最早元素，最坏 O(1)，首次弹出时才倒栈。 | `prod()` 保留合并顺序。 |
 | 17 | Slope Trick | 求值只扫描产生贡献的一侧堆，更新仍用 `heappushpop`。 | 最优区间内求值 O(1)，其余最坏 O(n)。 |
 | 18 | 平面最近点对 | 分治子段不超过 8 个点时直接枚举。 | 同距可能返回不同的最优点对，仍为原下标且 i < j。 |
@@ -97,7 +114,7 @@ ft.release_updates()
 | 12 | 圆方树 | [Block Cut Tree](Graph/Block%20Cut%20Tree.py) | [block_cut_tree](../C%2B%2B%20Template/Graph/block_cut_tree.hpp) | `BlockCutTree(n,edges)` 传无向边对。`is_cut(u)` 查割点，`same_block(u,v)` 查是否同一块，`connected_without(u,v,x)` 查删去顶点 x 后是否连通。 |
 | 13 | 小整数权最短路 | [Small Weight Shortest Paths](Graph/Small%20Weight%20Shortest%20Paths.py) | [small_weight_shortest_paths](../C%2B%2B%20Template/Graph/small_weight_shortest_paths.hpp) | `zero_one_bfs(adj,sources)` 处理 0/1 权，`dial(adj,sources,max_weight)` 处理有界非负整数权。邻接项为 `(v,w)`，支持单源或多源，返回距离和父节点，不可达均为 −1。 |
 | 14 | 矩形并 | [Rectangle Union](Geometry/Rectangle%20Union.py) | [rectangle_union](../C%2B%2B%20Template/Geometry/rectangle_union.hpp) | `rectangle_union(rectangles)` 输入整数 `(x1,y1,x2,y2)`，返回并集的面积和周长。忽略零面积矩形，周长计入孔洞边界。 |
-| 15 | 树上莫队 | [Tree Mo](Offline/Tree%20Mo.py) | [tree_mo](../C%2B%2B%20Template/Offline/tree_mo.hpp) | `tree_mo(adj,queries,add,remove,answer)` 处理无向树上的点对路径，两端都计入。`add(v)` 和 `remove(v)` 仅接收顶点编号，`answer()` 须与增删顺序无关。 |
+| 15 | 树上莫队 | [Tree Mo](Offline/Tree%20Mo.py) | [tree_mo](../C%2B%2B%20Template/Offline/tree_mo.hpp) | `tree_mo(adj,queries,add,remove,answer)` 处理无向树上的点对路径，两端都计入。可选 `indexed=True`、`values=labels`，已有 HLD 时见[重链用法](#树上莫队与重链剖分)。 |
 | 16 | 滑动窗口聚合 | [SWAG](Data%20Structures/SWAG.py) | [swag](../C%2B%2B%20Template/Data%20Structures/swag.hpp) | `SWAG(op,identity)` 用 `push(x)`、`front()`、`pop()` 操作队列，`prod()` 按队首到队尾顺序合并。运算只需满足结合律，空队列返回单位元。 |
 | 17 | 斜率技巧 | [Slope Trick](DP/Slope%20Trick.py) | [slope_trick](../C%2B%2B%20Template/DP/slope_trick.hpp) | `SlopeTrick()` 从零函数开始。`add_abs(a)` 加绝对值项，`minimum()` 取最小值，`argmin()` 取最优区间。`window_min(low,high)` 在 `x-high <= y <= x-low` 上取最小值。 |
 | 18 | 平面最近点对 | [Closest Pair](Geometry/Closest%20Pair.py) | [closest_pair](../C%2B%2B%20Template/Geometry/closest_pair.hpp) | `closest_pair(points)` 接收整数坐标对。返回最小距离平方和两个原始下标 `i < j`。少于两点时返回 `None` 或 `nullopt`。 |

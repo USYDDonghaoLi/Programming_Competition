@@ -11,6 +11,22 @@
 - 下标、顶点、匹配起点、第 k 小的排名均从 **0** 开始。数组和子串默认使用 **左闭右开** `[l,r)`。题目给出 1 基闭区间 `[L,R]` 时，传入 `L-1,R`。数位 DP 的数值范围和 `Hash::CheckEqual` 仍含右端点。
 - 先确认数值范围与内存上限。默认累加类型多为 `long long`，精确模式要求中间值也能放入选定类型。直线求值、整数凸包和整除求和使用 `__int128`，可直接交给 `cp::FastOutput::write_int` 输出。模板中的 `assert` 用于检查调用条件，关闭后调用条件仍须满足。
 
+## 树上莫队与重链剖分
+
+[树上莫队](Offline/tree_mo.hpp) 可独立使用 `cp::tree_mo(adj, queries, add, remove, answer)`。点对从 0 开始，路径包含两端和 LCA。回调维护与顺序无关的统计量，初始为空，正常返回后恢复为空。答案按输入顺序返回。需要查询参数时用 `answer(int i)` 读取原始询问编号。两种签名都可调用时优先用 `answer()`。
+
+已有 [HLD](Graph/hld.hpp) 时可用 `cp::tree_mo_hld`，沿重链连续移动。只建一次树且不再访问邻接表时可选剥叶模式。需要反复建树时用 `cp::HLD tree(n)`。下面的调用需要同时引入两份头文件。
+
+```cpp
+cp::HLD tree(n, cp::TreeBuild::peel);
+for (auto [u, v] : edges) tree.add_edge(u, v);
+tree.build(0);
+auto result = cp::tree_mo_hld(tree, queries, add, remove, answer, 0, true, &labels);
+```
+
+- 上例使用自动块宽、基数排序和 `std::vector<int>` 点权。省略 `&labels` 时增删回调接收顶点编号。
+- 最后一个可选参数 `light_first` 默认为 `true`。改为 `false` 只改变询问排序，重链的存储位置不变。实际收益取决于树形和询问分布。
+
 ## 专项优化与开关
 
 本表对应 [18 组双语模板](#双语新增模板)，省略 `cp::`。无需开启选项就能沿用普通调用。另见 [PyPy3 版用法](../Templates/README.md#专项优化与开关)。
@@ -31,7 +47,7 @@
 | 12 | 圆方树 | 原图使用 CSR，预留块节点容量并在第二次 DFS 前释放建图工作区。 | 对外保留 `adj`。 |
 | 13 | Dial | 边权上限 ≤ 63 时用 64 位掩码跳过空桶。更大上限保留循环桶。 | 0/1 权可用 `zero_one_bfs`。 |
 | 14 | 矩形并 | 同一矩形的两个事件共用压缩后的 y 下标，每个矩形只做两次二分。 | 仍返回两个无符号 128 位数。 |
-| 15 | 树上莫队 | 按实际树高分配 LCA 倍增表。 | 浅树节省内存，链形树仍需 O(n log n) 空间。 |
+| 15 | 树上莫队 | 欧拉序按需建倍增表，纯链使用区间莫队。 | 传入已构建的 HLD 可省去倍增表，额外空间 O(n+q)。 |
 | 16 | SWAG | 倒栈前一次预留所需容量。 | 保留非交换运算顺序。 |
 | 17 | Slope Trick | 堆顶替换只下沉一次。64 位及以下整型先用 `__int128` 计算差值，存回 T 前检查范围。 | 超出 T 的存储范围会抛出 `std::overflow_error`。需要更大范围可用 `SlopeTrick<__int128>`，中间运算须在该类型范围内。 |
 | 18 | 平面最近点对 | 分治子段不超过 8 个点时直接枚举。 | 同距时允许返回任一最优点对。 |
@@ -94,7 +110,7 @@ for (int g = 2; g <= groups; ++g) {
 | 12 | [block_cut_tree.hpp](Graph/block_cut_tree.hpp) | [Block Cut Tree.py](../Templates/Graph/Block%20Cut%20Tree.py) | `BlockCutTree(n,edges)` 支持不连通图，`adj` 为圆方森林。 |
 | 13 | [small_weight_shortest_paths.hpp](Graph/small_weight_shortest_paths.hpp) | [Small Weight Shortest Paths.py](../Templates/Graph/Small%20Weight%20Shortest%20Paths.py) | `zero_one_bfs`、`dial` 可传单个源点或 `vector<int>`。 |
 | 14 | [rectangle_union.hpp](Geometry/rectangle_union.hpp) | [Rectangle Union.py](../Templates/Geometry/Rectangle%20Union.py) | `rectangle_union` 接收 `vector<array<long long,4>>`，面积和周长均为 `unsigned __int128`。 |
-| 15 | [tree_mo.hpp](Offline/tree_mo.hpp) | [Tree Mo.py](../Templates/Offline/Tree%20Mo.py) | `tree_mo` 按点对次序返回路径答案，统计包括最近公共祖先。 |
+| 15 | [tree_mo.hpp](Offline/tree_mo.hpp) | [Tree Mo.py](../Templates/Offline/Tree%20Mo.py) | `tree_mo` 按点对次序返回路径答案，支持 `answer(i)`。已有 HLD 时见[重链用法](#树上莫队与重链剖分)。 |
 | 16 | [swag.hpp](Data%20Structures/swag.hpp) | [SWAG.py](../Templates/Data%20Structures/SWAG.py) | `cp::SWAG q(op,identity)` 支持 C++17 类型推导，仿函数应可在 `const` 对象上调用。 |
 | 17 | [slope_trick.hpp](DP/slope_trick.hpp) | [Slope Trick.py](../Templates/DP/Slope%20Trick.py) | `SlopeTrick<>` 默认使用 `long long`，平移、堆内断点及函数值均须在类型范围内。 |
 | 18 | [closest_pair.hpp](Geometry/closest_pair.hpp) | [Closest Pair.py](../Templates/Geometry/Closest%20Pair.py) | `closest_pair` 返回 `optional<ClosestPair>`，字段为 `distance_squared`、`i`、`j`。最小距离平方须能放入 `unsigned __int128`。 |

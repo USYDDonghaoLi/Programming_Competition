@@ -9,44 +9,121 @@
 #include <utility>
 #include <vector>
 
+#include <limits>
+#include <numeric>
+
 namespace cp {
+
+// Embedded for standalone submissions. All copies share this definition.
+#ifndef CP_INTEGER_ORDER_DETAIL_HPP
+#define CP_INTEGER_ORDER_DETAIL_HPP
+// Optional per-key-type scratch storage. Returned IDs always own their data.
+template<class Key>
+struct IntegerSortWorkspace {
+    using Word = std::conditional_t<(sizeof(Key) <= 4), std::uint32_t,
+                 std::conditional_t<(sizeof(Key) <= 8), std::uint64_t, unsigned __int128>>;
+    std::vector<Word> keys;
+    std::vector<int> tmp;
+
+    // Drop retained capacity after the last large sort.
+    void release() {
+        std::vector<Word>().swap(keys);
+        std::vector<int>().swap(tmp);
+    }
+};
+
+namespace integer_detail {
+// Return stable IDs for integral keys. Comparisons avoid bucket setup for
+// short inputs. A uniform digit has no effect on a stable permutation.
+template<class Key, class Get>
+std::vector<int> order(int n, Get get, bool reverse, bool radix,
+                       IntegerSortWorkspace<Key>* workspace = nullptr) {
+    using U = typename IntegerSortWorkspace<Key>::Word;
+    static_assert(std::numeric_limits<Key>::is_integer && sizeof(Key) <= sizeof(U));
+    std::vector<int> ids(n);
+    if (n < 2) return ids;
+    if (!radix || n < 1024) {
+        struct Item { Key key; int id; };
+        std::vector<Item> items;
+        items.reserve(n);
+        for (int i = 0; i < n; ++i) items.push_back({get(i), i});
+        // Original IDs break ties even in descending order.
+        std::sort(items.begin(), items.end(), [reverse](const Item& a, const Item& b) {
+            if (a.key == b.key) return a.id < b.id;
+            return reverse ? a.key > b.key : a.key < b.key;
+        });
+        for (int i = 0; i < n; ++i) ids[i] = items[i].id;
+        return ids;
+    }
+    constexpr U sign = std::numeric_limits<Key>::is_signed ? U(1) << (8 * sizeof(U) - 1) : 0;
+    const U mask = reverse ? ~sign : sign;
+    IntegerSortWorkspace<Key> local;
+    auto& work = workspace ? *workspace : local;
+    auto& keys = work.keys;
+    keys.resize(n);
+    U diff = 0;
+    bool sorted = true;
+    for (int i = 0; i < n; ++i) {
+        keys[i] = static_cast<U>(get(i)) ^ mask;
+        diff |= keys[0] ^ keys[i];
+        if (i && keys[i] < keys[i-1]) sorted = false;
+    }
+    if (sorted) {
+        std::iota(ids.begin(), ids.end(), 0);
+        return ids;
+    }
+    auto& tmp = work.tmp;
+    bool first = true;
+    for (int shift = 0; diff; shift += 11, diff >>= 11) {
+        if (!(diff & 2047u)) continue;
+        int count[2048] = {};
+        for (U x : keys) ++count[(x >> shift) & 2047u];
+        int start = 0;
+        for (int& x : count) {
+            int len = x;
+            x = start;
+            start += len;
+        }
+        if (first) {
+            for (int i = 0; i < n; ++i) ids[count[(keys[i] >> shift) & 2047u]++] = i;
+            first = false;
+        } else {
+            tmp.resize(n);
+            for (int i : ids) tmp[count[(keys[i] >> shift) & 2047u]++] = i;
+            ids.swap(tmp);
+        }
+    }
+    return ids;
+}
+
+// Apply a new-position-to-old-position permutation by disjoint cycles.
+template<class T>
+void permute(std::vector<T>& values, std::vector<int> ids) {
+    for (int i = 0; i < static_cast<int>(ids.size()); ++i) {
+        if (ids[i] == i) continue;
+        T saved = std::move(values[i]);
+        int j = i;
+        while (ids[j] != i) {
+            const int k = ids[j];
+            values[j] = std::move(values[k]);
+            ids[j] = j;
+            j = k;
+        }
+        values[j] = std::move(saved);
+        ids[j] = j;
+    }
+}
+}  // namespace integer_detail
+#endif  // CP_INTEGER_ORDER_DETAIL_HPP
 
 // Embedded so each Mo header also works as a standalone contest snippet.
 #ifndef CP_MO_SORT_IDS_HPP
 #define CP_MO_SORT_IDS_HPP
 namespace mo_detail {
-// Sort IDs by an unsigned key in [0, limit]. Optional LSD radix sorting uses
-// an extra q records and 2048 counters. Small batches use comparison sorting.
+// Keep a single stable scheduler for all Mo variants, including 93-bit keys.
 template<class Key, class MakeKey>
-std::vector<int> sorted_ids(int q, Key limit, MakeKey make_key, bool radix) {
-    struct Item { Key key; int id; };
-    std::vector<Item> order;
-    order.reserve(q);
-    for (int i = 0; i < q; ++i) order.push_back({make_key(i), i});
-    if (radix && q >= 1024) {
-        std::vector<Item> tmp(q);
-        for (int shift = 0; limit; shift += 11, limit >>= 11) {
-            int count[2048] = {};
-            // Extract one digit without touching the query array.
-            auto digit = [shift](Key x) { return static_cast<int>((x >> shift) & 2047); };
-            for (const auto& item : order) ++count[digit(item.key)];
-            int offset = 0;
-            for (int& x : count) {
-                const int size = x;
-                x = offset;
-                offset += size;
-            }
-            for (const auto& item : order) tmp[count[digit(item.key)]++] = item;
-            order.swap(tmp);
-        }
-    } else {
-        std::sort(order.begin(), order.end(), [](const Item& a, const Item& b) {
-            return a.key < b.key;
-        });
-    }
-    std::vector<int> ids(q);
-    for (int i = 0; i < q; ++i) ids[i] = order[i].id;
-    return ids;
+std::vector<int> sorted_ids(int q, Key, MakeKey make_key, bool radix) {
+    return integer_detail::order<Key>(q, make_key, false, radix);
 }
 
 // Sort by left block, then by alternating right endpoint. Use the actual
@@ -71,26 +148,39 @@ std::vector<int> range_order(int q, int origin, int end, int width, GetRange ran
 #endif  // CP_MO_SORT_IDS_HPP
 
 // Use inclusive vertex paths on an undirected tree rooted at root. Pass
-// order-independent add(v), remove(v) and a snapshot answer(). The external
-// state starts and ends empty. Results must be default constructible.
+// order-independent add(v), remove(v) and answer() or answer(int query_id).
+// IDs are zero-based input indices. The no-argument overload takes precedence.
+// If values is non-null, pass (*values)[v] to both update callbacks instead.
+// Start and finish empty. Results must be default constructible.
 // A positive block_size forces the width and bypasses the direct walk heuristic.
-// skip_subtrees retains both Euler index arrays to cancel full subtrees.
+// Use skip_subtrees=true for a paired Euler sweep that skips entire subtrees.
 // radix enables fixed-pass sorting with extra O(q) workspace for large batches.
 // Require 2*n and q to fit int. Default O(n log n + q log q) preprocessing
 // and O(n sqrt(q) + q) moves, with no recursive traversal.
-template<class Add, class Remove, class Answer>
-auto tree_mo(const std::vector<std::vector<int>>& adj,
+template<class Add, class Remove, class Answer, class Adjacency = std::vector<std::vector<int>>>
+auto tree_mo(const Adjacency& adj,
              const std::vector<std::pair<int,int>>& queries,
              Add add, Remove remove, Answer answer, int root = 0,
-             int block_size = 0, bool skip_subtrees = false, bool radix = false) {
-    using Result = std::decay_t<decltype(answer())>;
+             int block_size = 0, bool skip_subtrees = false, bool radix = true,
+             const std::vector<int>* values = nullptr) {
+    // Select the callback at compile time without inspecting or calling it early.
+    auto snapshot = [&](int i) -> decltype(auto) {
+        if constexpr (std::is_invocable_v<Answer&>) return answer();
+        else return answer(i);
+    };
+    using Result = std::decay_t<decltype(snapshot(0))>;
+    // Project vertex IDs to the optional label sequence.
+    auto value = [&](int u) { return values ? (*values)[u] : u; };
+    if (values && values->size() != adj.size())
+        throw std::invalid_argument("Expected one value per vertex");
     const int n = static_cast<int>(adj.size()), q = static_cast<int>(queries.size());
     std::vector<Result> result(q);
     if (!q) return result;
-    assert(0 <= root && root < n && block_size >= 0);
+    if (root < 0 || root >= n || block_size < 0)
+        throw std::invalid_argument("Invalid root or block size");
     struct Path { int l, r, extra; };
     std::vector<Path> paths;
-    std::vector<int> tour, tin, tout;
+    std::vector<int> tour, mate;
     bool chain = true;
     {
         std::vector<int> parent(n, -1), depth(n), stack{root}, preorder;
@@ -118,15 +208,16 @@ auto tree_mo(const std::vector<std::vector<int>>& adj,
 
         long long bound = 0;
         for (auto [u, v] : queries) {
-            assert(0 <= u && u < n && 0 <= v && v < n);
+            if (u < 0 || v < 0 || u >= n || v >= n)
+                throw std::out_of_range("Invalid path endpoint");
             if (u != v) bound += depth[u] + depth[v];
         }
         if (!bound) {
             for (int i = 0; i < q; ++i) {
                 const int u = queries[i].first;
-                add(u);
-                result[i] = answer();
-                remove(u);
+                add(value(u));
+                result[i] = snapshot(i);
+                remove(value(u));
             }
             return result;
         }
@@ -149,22 +240,22 @@ auto tree_mo(const std::vector<std::vector<int>>& adj,
                     v = parent[v];
                 }
                 path.push_back(u);
-                for (int x : path) add(x);
-                result[i] = answer();
-                for (int x : path) remove(x);
+                for (int x : path) add(value(x));
+                result[i] = snapshot(i);
+                for (int x : path) remove(value(x));
             }
             return result;
         }
 
         paths.reserve(q);
-        tin.resize(n);
+        std::vector<int> tin(n);
         if (chain) {
             // Start from a leaf, including when root lies inside the chain.
             tour.reserve(n);
             int prev = -1, u = endpoint;
             while (u >= 0) {
                 tin[u] = static_cast<int>(tour.size());
-                tour.push_back(u);
+                tour.push_back(value(u));
                 int next = -1;
                 for (int v : adj[u]) if (v != prev) { next = v; break; }
                 prev = u;
@@ -176,7 +267,8 @@ auto tree_mo(const std::vector<std::vector<int>>& adj,
             }
         } else {
             tour.resize(2 * adj.size());
-            tout.resize(n);
+            std::vector<int> tout(n);
+            mate.resize(tour.size());
             // At entry i, depth[v] earlier entries have no matching exit yet.
             for (int i = 0; i < n; ++i) {
                 const int v = preorder[i];
@@ -185,7 +277,9 @@ auto tree_mo(const std::vector<std::vector<int>>& adj,
             }
             for (auto it = preorder.rbegin(); it != preorder.rend(); ++it) {
                 const int v = *it;
-                tour[tin[v]] = tour[tout[v]] = v;
+                tour[tin[v]] = tour[tout[v]] = value(v);
+                mate[tin[v]] = tout[v];
+                mate[tout[v]] = tin[v];
                 if (v != root) tout[parent[v]] = std::max(tout[parent[v]], tout[v] + 1);
             }
             std::vector<std::vector<int>> up;
@@ -212,10 +306,6 @@ auto tree_mo(const std::vector<std::vector<int>>& adj,
             }
         }
     }
-    if (chain || !skip_subtrees) {
-        std::vector<int>().swap(tin);
-        std::vector<int>().swap(tout);
-    }
     int origin = static_cast<int>(tour.size()), end = 0;
     for (const auto& p : paths) {
         origin = std::min(origin, p.l);
@@ -239,46 +329,151 @@ auto tree_mo(const std::vector<std::vector<int>>& adj,
             while (r < p.r) add(tour[r++]);
             while (l < p.l) remove(tour[l++]);
             while (r > p.r) remove(tour[--r]);
-            result[id] = answer();
+            result[id] = snapshot(id);
         }
         while (l < r) remove(tour[l++]);
         return result;
     }
-    std::vector<unsigned char> active(n);
-    // Odd tour frequency is the path membership invariant.
-    auto toggle = [&](int i) {
-        const int v = tour[i];
-        if (active[v]) remove(v);
-        else add(v);
-        active[v] ^= 1;
-    };
-    // Traverse the changed segment in either direction, skipping paired visits.
-    auto jump = [&](int a, int b) {
-        if (a > b) std::swap(a, b);
-        while (a < b) {
-            const int v = tour[a];
-            if (tin[v] == a && tout[v] < b) a = tout[v] + 1;
-            else toggle(a++);
+    // A vertex is present if and only if one of its visits is in [l,r).
+    // A pair wholly inside one move encloses a subtree with zero net change.
+    auto sweep = [&](auto skip) {
+        for (int id : order) {
+            const auto& p = paths[id];
+            while (l > p.l) {
+                const int j = --l, k = mate[j];
+                if (skip && p.l <= k && k < j) { l = k; continue; }
+                if (j < k && k < r) remove(tour[j]);
+                else add(tour[j]);
+            }
+            while (r < p.r) {
+                const int j = r++, k = mate[j];
+                if (skip && j < k && k < p.r) { r = k + 1; continue; }
+                if (l <= k && k < j) remove(tour[j]);
+                else add(tour[j]);
+            }
+            while (l < p.l) {
+                const int j = l++, k = mate[j];
+                if (skip && j < k && k < p.l) { l = k + 1; continue; }
+                if (j < k && k < r) add(tour[j]);
+                else remove(tour[j]);
+            }
+            while (r > p.r) {
+                const int j = --r, k = mate[j];
+                if (skip && p.r <= k && k < j) { r = k; continue; }
+                if (l <= k && k < j) add(tour[j]);
+                else remove(tour[j]);
+            }
+            if (p.extra >= 0) add(value(p.extra));
+            result[id] = snapshot(id);
+            if (p.extra >= 0) remove(value(p.extra));
         }
     };
-    for (int id : order) {
-        const auto& p = paths[id];
-        if (skip_subtrees) {
-            jump(l, p.l);
-            jump(r, p.r);
-            l = p.l;
-            r = p.r;
-        } else {
-            while (l > p.l) toggle(--l);
-            while (r < p.r) toggle(r++);
-            while (l < p.l) toggle(l++);
-            while (r > p.r) toggle(--r);
-        }
-        if (p.extra >= 0) add(p.extra);
-        result[id] = answer();
-        if (p.extra >= 0) remove(p.extra);
+    if (skip_subtrees) sweep(std::true_type{});
+    else sweep(std::false_type{});
+    for (int i = l; i < r; ++i)
+        if (mate[i] < l || mate[i] >= r) remove(tour[i]);
+    return result;
+}
+
+// Pass a built zero-based HLD. Query IDs follow input order. Optional values
+// replace vertex IDs in add/remove. Callbacks start and finish with an empty bag.
+// Paths include both endpoints. Updates must be independent of order.
+// Each endpoint moves by toggling contiguous parts of heavy chains. Setting
+// light_first=false changes only the schedule. Both orders use the same HLD.
+// Pass block_size=0 for automatic width. Require 2*n and q to fit int.
+// Working memory is O(n+q), in addition to the decomposition and callback state.
+template<class Tree, class Add, class Remove, class Answer>
+auto tree_mo_hld(const Tree& tree, const std::vector<std::pair<int,int>>& queries,
+                 Add add, Remove remove, Answer answer, int block_size = 0,
+                 bool radix = true, const std::vector<int>* values = nullptr,
+                 bool light_first = true) {
+    // Prefer the legacy no-argument callback when both signatures are valid.
+    auto snapshot = [&](int i) -> decltype(auto) {
+        if constexpr (std::is_invocable_v<Answer&>) return answer();
+        else return answer(i);
+    };
+    using Result = std::decay_t<decltype(snapshot(0))>;
+    const int n = int(tree.pos.size()), q = int(queries.size());
+    if (block_size < 0 || (values && int(values->size()) != n))
+        throw std::invalid_argument("Invalid block size or value count");
+    std::vector<Result> result(q);
+    if (!q) return result;
+    if (!n || tree.size[tree.vertex[0]] != n)
+        throw std::invalid_argument("Build the decomposition first");
+    const auto& pos = tree.pos;
+    std::vector<int> first(n), above(n), time(n), vertex(n);
+    for (int i = 0; i < n; ++i) {
+        const int u = tree.vertex[i], h = tree.head[u];
+        first[i] = pos[h];
+        if (h == u && tree.parent[h] >= 0) above[i] = pos[tree.parent[h]];
+        vertex[i] = values ? (*values)[u] : u;
+        // Reverse postorder visits light subtrees first, keeping the heavy path last.
+        time[i] = light_first ? 2 * (n - i - tree.size[u]) + tree.depth[u]
+                              : 2 * i - tree.depth[u];
     }
-    for (int u = 0; u < n; ++u) if (active[u]) remove(u);
+    struct Path { int a, b, lca; };
+    std::vector<Path> paths;
+    paths.reserve(q);
+    int origin = 2 * n, end = 0;
+    for (auto [u, v] : queries) {
+        if (u < 0 || u >= n || v < 0 || v >= n) throw std::out_of_range("Invalid path endpoint");
+        int a = pos[u], b = pos[v];
+        if (time[a] > time[b]) std::swap(a, b);
+        int x = a, y = b;
+        // The chain with the later preorder position cannot hold the LCA.
+        while (first[x] != first[y]) {
+            if (x > y) x = above[first[x]];
+            else y = above[first[y]];
+        }
+        paths.push_back({a, b, std::min(x, y)});
+        origin = std::min(origin, time[a]);
+        end = std::max(end, time[b]);
+    }
+    // Entry-time distance bounds the number of edges crossed by an endpoint.
+    const int width = block_size ? block_size :
+        std::max(1, int((end - origin) / std::sqrt(q)));
+    auto ids = mo_detail::range_order(q, origin, end, width, [&](int i) {
+        return std::pair<int,int>{time[paths[i].a], time[paths[i].b]};
+    }, radix);
+
+    // Track the XOR of the two exclusive prefix ends on each chain.
+    std::vector<int> ends(n);
+    // Toggle [l,r) by splitting at the other endpoint's prefix boundary.
+    // Existing contributions leave first, then the remaining vertices enter.
+    auto move = [&](int a, int b) {
+        while (a != b) {
+            const bool shrink = a > b;
+            const int high = std::max(a, b), low = std::min(a, b);
+            const int h = first[high], l = std::max(h, low + 1), r = high + 1;
+            const int other = ends[h] ^ (shrink ? r : l);
+            const int mid = std::clamp(other, l, r);
+            ends[h] ^= l ^ r;
+            if (shrink) {
+                for (int i = mid; i < r; ++i) remove(vertex[i]);
+                for (int i = l; i < mid; ++i) add(vertex[i]);
+                a = low < h ? above[h] : b;
+            } else {
+                for (int i = l; i < mid; ++i) remove(vertex[i]);
+                for (int i = mid; i < r; ++i) add(vertex[i]);
+                b = low < h ? above[h] : a;
+            }
+        }
+    };
+    int a = paths[ids[0]].a, b = a, extra = -1;
+    for (int i : ids) {
+        const auto& p = paths[i];
+        if (extra != p.lca && extra >= 0) remove(vertex[extra]);
+        move(a, p.a);
+        move(b, p.b);
+        // A shared LCA stays active: both moves stay inside its subtree.
+        if (extra != p.lca) add(vertex[p.lca]);
+        a = p.a;
+        b = p.b;
+        extra = p.lca;
+        result[i] = snapshot(i);
+    }
+    remove(vertex[extra]);
+    move(a, b);
     return result;
 }
 }  // namespace cp
