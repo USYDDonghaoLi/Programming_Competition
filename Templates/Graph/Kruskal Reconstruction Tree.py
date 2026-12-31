@@ -6,7 +6,7 @@ class KruskalReconstructionTree:
     # order for minimum bottlenecks, or descending=True for widest paths.
     # Original vertices are leaves 0..n-1. Each merge creates an internal node.
     # O(m log(m+1) + n log(n+1)) time. All queries take O(log(n+1)).
-    def __init__(self, n, edges, descending=False):
+    def __init__(self, n, edges, descending=False, *, radix=None):
         if n < 0:
             raise ValueError("Negative vertex count")
         self.n = n
@@ -27,7 +27,7 @@ class KruskalReconstructionTree:
                 u = p
             return u
 
-        for u, v, w in sorted(edges, key=lambda e: e[2], reverse=descending):
+        for u, v, w in _cp_weight_order(edges, descending, radix):
             if not 0 <= u < n or not 0 <= v < n:
                 raise IndexError("Invalid vertex")
             a, b = find(u), find(v)
@@ -127,3 +127,69 @@ class KruskalReconstructionTree:
     # Return the number of vertices in u's threshold component.
     def component_size(self, u, limit):
         return self.size[self.component(u, limit)]
+
+
+# Locally embedded so a copied snippet needs no sibling files.
+from sys import implementation as _sort_runtime, maxsize as _sort_max
+
+
+# Stable ID order for a sequence of numeric keys. radix=None selects the
+# PyPy fast path for large bounded integers. False always uses comparison.
+# True also permits small radix batches. Wide or noninteger keys fall back.
+def _cp_integer_order(keys, *, reverse=False, radix=None):
+    n = len(keys)
+    if radix is False or (radix is None and (n < 32768 or _sort_runtime.name != "pypy")):
+        return sorted(range(n), key=keys.__getitem__, reverse=reverse)
+    if not n:
+        return []
+    lo = hi = prev = keys[0]
+    ordered = True
+    for x in keys:
+        if type(x) is not int or x < -_sort_max - 1 or x > _sort_max:
+            return sorted(range(n), key=keys.__getitem__, reverse=reverse)
+        if (x > prev if reverse else x < prev):
+            ordered = False
+        if x < lo:
+            lo = x
+        if x > hi:
+            hi = x
+        prev = x
+    if ordered:
+        return list(range(n))
+    if hi - lo > _sort_max:
+        return sorted(range(n), key=keys.__getitem__, reverse=reverse)
+    if reverse:
+        keys = [hi - x for x in keys]
+    elif lo < 0:
+        keys = [x - lo for x in keys]
+    order = list(range(n))
+    work = [0] * n
+    # Constant digits cannot change a stable ordering.
+    limit = hi - lo if reverse or lo < 0 else hi
+    for shift in range(0, limit.bit_length(), 10):
+        freq = [0] * 1024
+        for x in keys:
+            freq[(x >> shift) & 1023] += 1
+        if freq[(keys[0] >> shift) & 1023] == n:
+            continue
+        start = 0
+        for j, count in enumerate(freq):
+            freq[j] = start
+            start += count
+        for i in order:
+            digit = (keys[i] >> shift) & 1023
+            work[freq[digit]] = i
+            freq[digit] += 1
+        order, work = work, order
+    return order
+
+
+# Keep comparison sorting for small inputs or general weights. Materialize
+# each edge once so one-shot edge iterators also work with the integer path.
+def _cp_weight_order(edges, reverse, radix):
+    if not isinstance(edges, (list, tuple)):
+        edges = list(edges)
+    if radix is False or (radix is None and (len(edges) < 32768 or _sort_runtime.name != "pypy")):
+        return sorted(edges, key=lambda edge: edge[2], reverse=reverse)
+    order = _cp_integer_order([edge[2] for edge in edges], reverse=reverse, radix=True)
+    return (edges[i] for i in order)

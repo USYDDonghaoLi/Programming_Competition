@@ -21,6 +21,7 @@ def _small_weight_sources(n, sources):
 # Pass adj[u] of (v,0/1) arcs and one source or an iterable of sources.
 # Return (distance,parent) with -1 for unreachable vertices in O(n+m).
 def zero_one_bfs(adj, sources):
+    offsets = getattr(adj, "offset", None) if hasattr(adj, "to") else None
     dist, parent, initial = _small_weight_sources(len(adj), sources)
     settled = bytearray(len(adj))
     queue = deque(initial)
@@ -30,7 +31,13 @@ def zero_one_bfs(adj, sources):
             continue
         settled[u] = 1
         d = dist[u]
-        for v, w in adj[u]:
+        arcs = adj[u] if offsets is None else range(offsets[u], offsets[u + 1])
+        for item in arcs:
+            if offsets is None:
+                v, w = item
+            else:
+                v = adj.to[item]
+                w = 1 if adj.weights is None else adj.weights[item]
             if w != 0 and w != 1:
                 raise ValueError("Expected binary weights")
             if dist[v] < 0 or d + w < dist[v]:
@@ -47,6 +54,7 @@ def zero_one_bfs(adj, sources):
 # and one source or an iterable of sources. Return (distance,parent), -1 for
 # unreachable vertices. O(n*(C+1)+m) time and O(n+m+C) working storage.
 def dial(adj, sources, max_weight):
+    offsets = getattr(adj, "offset", None) if hasattr(adj, "to") else None
     if not isinstance(max_weight, int) or max_weight < 0:
         raise ValueError("Expected a nonnegative integer weight bound")
     dist, parent, initial = _small_weight_sources(len(adj), sources)
@@ -71,7 +79,13 @@ def dial(adj, sources, max_weight):
                 u = row.pop()
                 if dist[u] != d:
                     continue
-                for v, w in adj[u]:
+                arcs = adj[u] if offsets is None else range(offsets[u], offsets[u + 1])
+                for item in arcs:
+                    if offsets is None:
+                        v, w = item
+                    else:
+                        v = adj.to[item]
+                        w = 1 if adj.weights is None else adj.weights[item]
                     if not isinstance(w, int) or not 0 <= w <= max_weight:
                         raise ValueError("Weight outside the specified bound")
                     candidate = d + w
@@ -95,7 +109,13 @@ def dial(adj, sources, max_weight):
         count -= 1
         if dist[u] != d:
             continue
-        for v, w in adj[u]:
+        arcs = adj[u] if offsets is None else range(offsets[u], offsets[u + 1])
+        for item in arcs:
+            if offsets is None:
+                v, w = item
+            else:
+                v = adj.to[item]
+                w = 1 if adj.weights is None else adj.weights[item]
             if not isinstance(w, int) or not 0 <= w <= max_weight:
                 raise ValueError("Weight outside the specified bound")
             candidate = d + w

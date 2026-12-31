@@ -1,17 +1,22 @@
 """Disjoint sets with additive constraints on integer potentials."""
 
+from array import array as _uf_array
+
 
 class WeightedUnionFind:
     # Create n singletons indexed 0..n-1 in O(n). Set a positive integer mod
     # for congruences or leave it unset for exact differences.
-    def __init__(self, n: int, mod=None):
+    # Set narrow=True to store only component indices and sizes in 32 bits.
+    def __init__(self, n: int, mod=None, *, narrow=False):
         if n < 0:
             raise ValueError("The number of elements must be nonnegative")
         if mod is not None and mod <= 0:
             raise ValueError("The modulus must be positive")
         self.mod = mod
-        self.parent = list(range(n))
-        self.size = [1] * n
+        if narrow and n > 0x7fffffff:
+            raise OverflowError("Too many elements for compact indices")
+        self.parent = _uf_array("i", range(n)) if narrow else list(range(n))
+        self.size = (_uf_array("i", [1]) if narrow else [1]) * n
         self.component_count = n
         # Each entry stores potential[x] - potential[parent[x]].
         self._delta = [0] * n

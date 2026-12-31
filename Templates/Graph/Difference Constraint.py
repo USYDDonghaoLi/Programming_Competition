@@ -12,7 +12,7 @@ class differenceconstraint:
         self.graph = defaultdict(list)
         self.graph[0] = [(i, w) for i in range(1, n + 1)]
         self.dist = [float("inf")] * (n + 1)
-        self.in_queue = [False] * (n + 1)
+        self.in_queue = bytearray(n + 1)
         self.cnt = [0] * (n + 1)
 
     # Encode x[TO] - x[FROM] <= w as a directed edge in O(1).
@@ -22,7 +22,7 @@ class differenceconstraint:
     # Run from vertex s with n variables. Return False on a reachable negative cycle.
     def SPFA(self, s, n):
         self.dist = [float("inf")] * (n + 1)
-        self.in_queue = [False] * (n + 1)
+        self.in_queue = bytearray(n + 1)
         self.cnt = [0] * (n + 1)
         self.dist[s] = 0
         self.in_queue[s] = True
@@ -70,7 +70,7 @@ class differenceconstraint:
         if len(order) != size:
             return False
         self.dist, self.cnt = dist, length
-        self.in_queue = [False] * size
+        self.in_queue = bytearray(size)
         return True
 
     # After all adds, return feasibility and store the largest solution in dist[1:].

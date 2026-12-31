@@ -1,13 +1,18 @@
 """One-based FenwickTree for points and zero-based RangeFenwickTree for intervals."""
 
 
+from array import array as _bit_array
+
+
 class FenwickTree:
     # Allocate n >= 0 zero values in O(n) time and space.
-    def __init__(self, n: int):
+    # narrow=True requires all entries and partial sums to fit signed 32 bits.
+    def __init__(self, n: int, *, narrow=False):
         if n < 0:
             raise ValueError("Size must be nonnegative")
         self.n = n
-        self.tree = [0] * (n + 1)
+        self._narrow = narrow
+        self.tree = (_bit_array("i", [0]) if narrow else [0]) * (n + 1)
 
     # Return the length of the Fenwick interval ending at positive index x.
     def _lowbit(self, x: int) -> int:
@@ -17,11 +22,16 @@ class FenwickTree:
     def build(self, arr: list) -> None:
         if len(arr) != self.n:
             raise ValueError("Expected exactly n values")
-        tree = self.tree = [0, *arr]
+        if self._narrow:
+            tree = _bit_array("i", [0])
+            tree.extend(arr)
+        else:
+            tree = [0, *arr]
         for i in range(1, self.n + 1):
             parent = i + (i & -i)
             if parent <= self.n:
                 tree[parent] += tree[i]
+        self.tree = tree
 
     # Add delta at 1 <= pos <= n in O(log n).
     def update(self, pos: int, delta: int) -> None:

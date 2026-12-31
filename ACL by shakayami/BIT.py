@@ -1,15 +1,19 @@
+from array import array as _bit_array
+
+
 class fenwick_tree:
     # Pass N >= 0 to allocate N zeroes in O(N) time and space.
-    def __init__(self, N):
+    # narrow=True requires signed 32-bit entries and internal partial sums.
+    def __init__(self, N, *, narrow=False):
         assert N >= 0
         self.n = N
-        self.data = [0] * N
+        self.data = (_bit_array("i", [0]) if narrow else [0]) * N
 
     # Copy numeric values from an iterable and build all partial sums in O(n).
     @classmethod
-    def from_values(cls, values):
+    def from_values(cls, values, *, narrow=False):
         tree = cls(0)
-        data = tree.data = list(values)
+        data = tree.data = _bit_array("i", values) if narrow else list(values)
         n = tree.n = len(data)
         for i in range(n):
             parent = i | (i + 1)

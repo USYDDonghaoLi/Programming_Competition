@@ -1,18 +1,24 @@
 """Euler-tour RMQ and virtual trees for repeated subsets of a fixed rooted tree."""
 
+from array import array as _aux_array
 from typing import List
 
 
 class AuxiliaryTree:
     # Pass a connected, zero-based tree. The default sparse table takes O(n log n)
     # time and space. Use compact=True for O(n) preprocessing and larger LCA constants.
-    def __init__(self, n: int, edges: List[List[int]], root: int = 0, *, compact=False):
+    # narrow=True packs Euler positions and RMQ rows into 32-bit arrays.
+    def __init__(self, n: int, edges: List[List[int]], root: int = 0, *, compact=False, narrow=False):
+        if narrow and 2 * n - 1 > 0x7fffffff:
+            raise OverflowError("Tour indices exceed signed 32 bits")
+        self._narrow = narrow
         self.n = n
         self.edges = edges
         self.root = root
-        self.euler = []
-        self.first = [-1] * n
-        self.depth = [-1] * n
+        missing = _aux_array("i", [-1]) if narrow else [-1]
+        self.euler = missing * 0
+        self.first = missing * n
+        self.depth = missing * n
         self.st = []
         self._compact = compact
         self.virtual_edges = [[] for _ in range(n)]
@@ -22,6 +28,7 @@ class AuxiliaryTree:
 
     # Starting at the root, record first visits, depths and the full Euler tour.
     def _dfs(self, node: int) -> None:
+        offsets = getattr(self.edges, "offset", None) if hasattr(self.edges, "to") else None
         stack = [node]
         self.depth[node] = 0
         while stack:
@@ -31,11 +38,19 @@ class AuxiliaryTree:
                 continue
             self.first[v] = len(self.euler)
             self.euler.append(v)
-            for u in reversed(self.edges[v]):
+            row = (reversed(self.edges[v]) if offsets is None else
+                   range(offsets[v + 1] - 1, offsets[v] - 1, -1))
+            for item in row:
+                u = item if offsets is None else self.edges.to[item]
                 if self.depth[u] == -1:
                     self.depth[u] = self.depth[v] + 1
                     stack.append(~v)
                     stack.append(u)
+
+    # Discard the original tree after preprocessing. LCA and virtual trees
+    # only use the Euler data, retained tables and virtual edge lists.
+    def release_adjacency(self):
+        self.edges = None
 
     # Split the Euler tour into blocks of logarithmic width. Each endpoint mask
     # holds the monotone stack of candidate minima since the start of its block.
@@ -43,8 +58,8 @@ class AuxiliaryTree:
         tour, depth = self.euler, self.depth
         n = len(tour)
         width = self._width = n.bit_length()
-        masks = self._masks = [0] * n
-        winners = []
+        masks = self._masks = (_aux_array("I", [0]) if self._narrow else [0]) * n
+        winners = _aux_array("i") if self._narrow else []
         for start in range(0, n, width):
             live = 0
             for i in range(start, min(n, start + width)):
@@ -66,7 +81,14 @@ class AuxiliaryTree:
         k = 1
         while 2 * k <= len(row):
             prev = self.st[-1]
-            self.st.append([a if depth[a] <= depth[b] else b for a, b in zip(prev, prev[k:])])
+            if self._narrow:
+                level = _aux_array("i", [0]) * (len(prev) - k)
+                for i in range(len(level)):
+                    a, b = prev[i], prev[i + k]
+                    level[i] = a if depth[a] <= depth[b] else b
+                self.st.append(level)
+            else:
+                self.st.append([a if depth[a] <= depth[b] else b for a, b in zip(prev, prev[k:])])
             k *= 2
 
     # Find the shallowest node of an inclusive interval inside one block in O(1).

@@ -1,6 +1,7 @@
 #ifndef CP_FAST_IO_HPP
 #define CP_FAST_IO_HPP
 #include <algorithm>
+#include <vector>
 #if __has_include(<charconv>)
 #include <charconv>
 #endif
@@ -96,6 +97,17 @@ public:
         return true;
     }
 
+    // Read count integers into an existing vector. Retain its capacity across
+    // test cases. On EOF return false and keep the successfully read prefix.
+    template<class T>
+    bool read_array(std::vector<T>& values, std::size_t count) {
+        values.resize(count);
+        for (std::size_t i = 0; i < count; ++i) {
+            if (!read(values[i])) { values.resize(i); return false; }
+        }
+        return true;
+    }
+
     // Read a nonempty whitespace-delimited token into a reused string, or return false at EOF.
     bool read(std::string& token) {
         int c = start();
@@ -159,6 +171,18 @@ public:
         }
     }
 
+    // Print a range of integers with one trailing line break, including empty ranges.
+    template<class Range>
+    void write_array(const Range& values, char sep = ' ') {
+        bool first = true;
+        for (auto value : values) {
+            if (!first) put(sep);
+            write_int(value);
+            first = false;
+        }
+        put('\n');
+    }
+
     // Write a decimal integer directly into the buffer, with an optional separator.
     // Keep the portable digit loop for 128-bit values and older standard libraries.
     template<class T>
@@ -191,6 +215,16 @@ public:
         if (sep) buffer[used++] = sep;
     }
 };
+// For noninteractive programs, create one FastIO io and use io.in/io.out
+// across all test cases. Keep the streams alive until the object is destroyed.
+struct FastIO {
+    FastInput in;
+    FastOutput out;
+    // Supply optional FILE streams without transferring ownership.
+    explicit FastIO(std::FILE* source = stdin, std::FILE* target = stdout)
+        : in(source), out(target) {}
+};
+
 } // namespace cp
 
 #endif  // CP_FAST_IO_HPP

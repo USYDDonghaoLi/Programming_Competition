@@ -32,7 +32,7 @@ class SPFA:
         dist[self.start_node] = 0
         length = [0] * n
         queue = deque([self.start_node])
-        queued = [False] * n
+        queued = bytearray(n)
         queued[self.start_node] = True
         while queue:
             u = queue.popleft()

@@ -10,9 +10,83 @@
 
 namespace cp {
 
+// Embedded for single-file submissions. Preserve insertion order on both ends.
+#ifndef CP_DETAIL_TREE_ROWS_HPP
+#define CP_DETAIL_TREE_ROWS_HPP
+namespace graph_detail {
+class TreeRows {
+    int n;
+    bool frozen = false, released = false;
+    std::vector<std::pair<int,int>> edges;
+    std::vector<int> offset, to;
+public:
+    // Reserve the n-1 input edges, storing each undirected edge only once.
+    explicit TreeRows(int count) : n(count) {
+        if (n < 0 || n > std::numeric_limits<int>::max() / 2 + 1)
+            throw std::length_error("Invalid tree size");
+        if (n) edges.reserve(n - 1);
+    }
+
+    // Report the vertex count even after releasing preprocessing storage.
+    int size() const { return n; }
+
+    // Stage one undirected edge before the first successful build.
+    void add(int u, int v) {
+        if (frozen) throw std::logic_error("Tree already built");
+        if (u < 0 || u >= n || v < 0 || v >= n) throw std::out_of_range("Invalid vertex");
+        edges.emplace_back(u, v);
+    }
+
+    // Freeze to contiguous neighbor rows in O(n). Subsequent roots reuse them.
+    void freeze() {
+        if (released) throw std::logic_error("Adjacency was released");
+        if (frozen) return;
+        if (!n || edges.size() != static_cast<std::size_t>(n - 1))
+            throw std::invalid_argument("Expected n-1 edges");
+        offset.assign(n + 1, 0);
+        for (auto [u, v] : edges) { ++offset[u + 1]; ++offset[v + 1]; }
+        for (int i = 0; i < n; ++i) offset[i + 1] += offset[i];
+        to.resize(offset.back());
+        // Fill backwards so each end cursor becomes the corresponding row start.
+        for (auto it = edges.rbegin(); it != edges.rend(); ++it) {
+            auto [u, v] = *it;
+            to[--offset[u + 1]] = v;
+            to[--offset[v + 1]] = u;
+        }
+        for (int i = 0; i < n; ++i) offset[i] = offset[i + 1];
+        offset[n] = static_cast<int>(to.size());
+        decltype(edges)().swap(edges);
+        frozen = true;
+    }
+
+    // After build, release rows permanently. Derived query tables remain valid.
+    void release() {
+        if (!frozen) throw std::logic_error("Build first");
+        std::vector<int>().swap(offset);
+        std::vector<int>().swap(to);
+        released = true;
+    }
+
+    struct Row {
+        std::vector<int>::const_iterator first, last;
+        // Use the half-open range in a range-based loop.
+        auto begin() const { return first; }
+        // Return the end of the row.
+        auto end() const { return last; }
+        // Return the degree in O(1).
+        int size() const { return static_cast<int>(last - first); }
+    };
+
+    // Access the neighbor range while the frozen rows are retained.
+    Row operator[](int u) const { return {to.begin() + offset[u], to.begin() + offset[u+1]}; }
+};
+}  // namespace graph_detail
+#endif  // CP_DETAIL_TREE_ROWS_HPP
+
 // Euler-tour RMQ for constructing virtual trees on repeated subsets.
 class VirtualTree {
-    std::vector<std::vector<int>> adj, table;
+    graph_detail::TreeRows adj;
+    std::vector<std::vector<int>> table;
     std::vector<int> first, tour;
     std::vector<std::uint32_t> masks;
     bool compact_;
@@ -34,8 +108,7 @@ class VirtualTree {
 
     // Record first visits and the Euler tour using an explicit stack.
     void build_tour(int root) {
-        const int n = static_cast<int>(adj.size());
-        if (root < 0 || root >= n) throw std::out_of_range("Invalid root");
+        const int n = adj.size();
         if (n > std::numeric_limits<int>::max() / 2 + 1)
             throw std::length_error("Euler tour exceeds 32-bit indices");
         const int length = n + (n - 1);
@@ -98,15 +171,19 @@ public:
     explicit VirtualTree(int n, bool compact = false)
         : adj(n), first(n), compact_(compact), depth(n), children(n) {}
 
+    // After a successful build, keep all queries but disable further builds.
+    void release_adjacency() { adj.release(); }
+
     // Add one undirected edge to the original tree before build().
     void add_edge(int u, int v) {
-        adj[u].push_back(v);
-        adj[v].push_back(u);
+        adj.add(u, v);
     }
 
     // Preprocess the tree rooted at root for O(1) LCA. Time and memory are
     // O(n log n) by default, or O(n) with compact blocks of width bit_width(2*n-1).
     void build(int root = 0) {
+        if (root < 0 || root >= adj.size()) throw std::out_of_range("Invalid root");
+        adj.freeze();
         clear();
         table.clear();
         build_tour(root);

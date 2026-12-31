@@ -2,7 +2,7 @@
 
 [专项优化与开关](#专项优化与开关) · [三批升级与可选扩展](#三批升级与可选扩展) · [18 组双语新增模板](#双语新增模板) · [模卷积与形式幂级数](#模卷积与形式幂级数) · [Python 优化对照](#python-优化对照) · [Linux GCC 优化](#linux-gcc-优化) · [可选扩展](#可选扩展) · [数据结构](#数据结构) · [图论](#图论) · [离线查询与动态规划](#离线查询与动态规划) · [数学](#数学) · [字符串](#字符串) · [几何](#几何) · [读写与哈希](#读写与哈希) · [组合使用与边界条件](#组合使用与边界条件)
 
-这里将 [Templates](../Templates/) 和 [ACL by shakayami](../ACL%20by%20shakayami/) 中的 97 份 Python 源文件按算法合并，加上原有的两个 C++ 文件，共 77 份 C++ 源文件和头文件。表中带 `ACL/` 的文件来自后者。可以直接搜索原文件名，点击第一列打开 C++ 文件。按升级编号查找时，见 [15 项进阶接口的双语对照表](../Templates/README.md#进阶接口速查)。
+这里按算法合并 [Templates](../Templates/) 和 [ACL by shakayami](../ACL%20by%20shakayami/) 的相关实现，包含 78 个头文件和 2 个 C++ 源文件。表中带 `ACL/` 的文件来自后者。可以直接搜索原文件名，点击第一列打开 C++ 文件。按升级编号查找时，见 [15 项进阶接口的双语对照表](../Templates/README.md#进阶接口速查)。
 
 ## 使用约定
 
@@ -10,6 +10,42 @@
 - 新头文件的入口在 `cp` 命名空间下，下表省略此前缀。原有的 `Hash.cpp` 和 `Unordered_map.cpp` 保留全局入口。需要把双哈希值用作哈希表键时，同时引入这两个文件。
 - 下标、顶点、匹配起点、第 k 小的排名均从 **0** 开始。数组和子串默认使用 **左闭右开** `[l,r)`。题目给出 1 基闭区间 `[L,R]` 时，传入 `L-1,R`。数位 DP 的数值范围和 `Hash::CheckEqual` 仍含右端点。
 - 先确认数值范围与内存上限。默认累加类型多为 `long long`，精确模式要求中间值也能放入选定类型。直线求值、整数凸包和整除求和使用 `__int128`，可直接交给 `cp::FastOutput::write_int` 输出。模板中的 `assert` 用于检查调用条件，关闭后调用条件仍须满足。
+
+## 一次建树的剥叶模式
+
+[HLD](Graph/hld.hpp) 和 [LCA](Graph/lca.hpp) 默认保留可重复构建的 CSR 模式。只建一次树时可显式选用 `cp::TreeBuild::peel`，边到达时只更新度数和邻居异或值。下面两种声明分别配合各自头文件使用。
+
+```cpp
+cp::HLD h(n, cp::TreeBuild::peel);
+cp::LCA lca(n, cp::TreeBuild::peel);
+```
+
+- 顶点从 0 开始。用 `add_edge(u, v)` 加入 n−1 条无向边，调用一次 `build(root)`。剥叶完成后不可再加边或重新构建，HLD 的临时换根查询仍可使用。HLD 根的父节点为 −1，LCA 根的父节点为根本身。
+- 两个模板都按剥叶逆序分配连续子树区间。HLD 额外保证重儿子紧随父节点。轻子树次序和同大小重儿子的选择可能改变，请使用当前实例的编号。HLD 建树 O(n)，倍增 LCA 在最大深度 D 下为 O(n log(D+2))。
+- 仅需自底向上做树形 DP 时，用 [TreePeeler](Graph/topological_sort.hpp)。创建 `cp::TreePeeler t(n)`，逐条加边后调用 `auto [order, parent] = t.build(root)`。子节点在父节点之前，根在最后，根的父节点为 −1。需要严格 DFS 后序时仍用 `tree_postorder(adj, root)`。
+- 需要邻边插入顺序、反复换根构造或遍历原图时保留默认模式。对照 [Python 的静态树选项](../Templates/README.md#静态树与低内存选项)。
+
+## 公共优化与单文件用法
+
+每份头文件可以单独复制。共享的排序和建图逻辑用宏保护，组合多个头文件时只定义一次。1～10 项保留原入口，11～15 项需要显式选择。另见 [Python 对照](../Templates/README.md#公共优化与单文件用法)。
+
+| No. | Template | Usage |
+|---|---|---|
+| 1 | [Fast IO](fast_io.hpp) | 非交互题在入口创建一次 `cp::FastIO io;`，用 `io.in.read(x)`、`io.out.write_int(x, '\n')`。算法头文件不接管标准流。同一输入流只用一种读取器。 |
+| 2 | [SCC 和 TwoSat](Graph/scc.hpp) | 记录原始边，求解时自动转为扁平邻接表。在已知规模时可先用 `reserve_edges(m)` 或 `reserve_clauses(m)`。 |
+| 3 | [HLD](Graph/hld.hpp) · [LCA](Graph/lca.hpp) · [虚树](Graph/virtual_tree.hpp) | `add_edge` 后第一次 `build(root)` 自动转 CSR，保留邻边插入顺序。加完 n−1 条树边再构建，换根时复用原图。 |
+| 4 | [LowLink](Graph/low_link.hpp) | 割点临时标记按位存储，保留原有输出顺序和重边语义。 |
+| 5 | [最短路](Graph/shortest_paths.hpp) · [点分治](Graph/centroid_decomposition.hpp) | 知道各行度数可以先传 `reserve_degrees(degree)`，树模板会预留 n−1 条边。 |
+| 6 | [整数排序](Offline/integer_sort.hpp) | `cp::integer_order(a, reverse, radix)` 返回稳定下标，`cp::integer_sort(a)` 原地排序。默认至少 1024 项时用基数排序，已排好序则直接返回，跳过无变化的位段。 |
+| 7 | [普通莫队](Offline/mo.hpp) · [带修莫队](Offline/mo_with_updates.hpp) · [树上莫队](Offline/tree_mo.hpp) | 共用稳定下标排序。需要比较排序时将 `radix` 参数或 `MoUpdateOptions::radix` 设为 `false`。树上莫队也能传入 CSR。 |
+| 8 | [Kruskal](Graph/kruskal.hpp) · [重构树](Graph/kruskal_reconstruction_tree.hpp) | 大批整数边权自动启用基数排序。需要原比较路径时传 `kruskal(n, edges, false)` 或重构树构造的末参 `false`。普通 MST 的同权选边可能不同，重构树保持稳定。 |
+| 9 | [离散化](Offline/integer_sort.hpp) · [CDQ](Offline/cdq.hpp) · [区间不同数](Offline/offline_distinct.hpp) | `auto [rank, keys] = cp::compress_integers(a);` 返回零基排名和去重升序键。适用的整数离线查询自动选择整数排序，其他类型保留比较逻辑。 |
+| 10 | [CDQ](Offline/cdq.hpp) · [最大流](Graph/max_flow.hpp) | 归并后及 Edmonds–Karp 多轮 BFS 之间，按实际访问量选择局部清零或连续填充。 |
+| 11 | [批量读写](fast_io.hpp) | `io.in.read_array(v, n)` 复用向量容量，提前结束返回 `false` 并保留已读前缀。`io.out.write_array(v)` 输出一整行。 |
+| 12 | [连续边池](Graph/edge_pool.hpp) | `cp::EdgePool<> g(n, m);` 可在线加弧。`g.for_each(u, visit)` 按逆插入顺序访问，回调接收顶点和权值。非负权可配合 `cp::ShortestPaths::dijkstra_pool(g, s)`。 |
+| 13 | [边池整数宽度](Graph/edge_pool.hpp) | `cp::EdgePool<int, std::uint16_t>` 分别指定权值和顶点类型，最多 65536 个顶点。越界抛异常，弧编号仍为 `int`。 |
+| 14 | [时间戳数组](Data%20Structures/epoch_array.hpp) · [排序工作区](Offline/integer_sort.hpp) | `cp::EpochArray<long long> x(n);` 支持 `add`、`get`、`set`、`clear`，时间戳回绕时重置。可传 `cp::IntegerSortWorkspace<int> ws;` 给 `cp::integer_order(a, false, true, &ws)`，最后用 `ws.release()` 释放。 |
+| 15 | [HLD](Graph/hld.hpp) · [LCA](Graph/lca.hpp) · [虚树](Graph/virtual_tree.hpp) | 构建后可调用 `release_adjacency()` 永久释放原图。保留查询和虚树构造，不能再加边或换根重建。 |
 
 ## 树上莫队与重链剖分
 
@@ -226,7 +262,7 @@ int coefficient = cp::bostan_mori({0,1}, {1,-1,-1}, k, multiply);
 | C++17 | Python source | Usage |
 |---|---|---|
 | [offline_distinct](Offline/offline_distinct.hpp) | `Offline Distinct.py` | `offline_distinct(a,queries)` 按原顺序返回每段的不同值个数。用上次出现位置和树状数组处理。 |
-| [mo_queries](Offline/mo.hpp) | `Mo.py` | 回调接收下标，支持左右端分开维护。普通莫队默认对至少 1024 条查询用基数排序，每趟只搬运下标。32 位键的排序空间约为 12q 字节加 8 KiB，64 位键约为 16q 字节加 8 KiB。传 `mo_queries(n,queries,add,remove,answer,0,false)` 可指定比较排序。相同排序键的处理次序可能变化，答案按输入顺序返回。按频次求贡献可用 `mo_frequency_sums(a,queries,f)`，要求 `f(x,0)=0`。 |
+| [mo_queries](Offline/mo.hpp) | `Mo.py` | 回调接收下标，支持左右端分开维护。普通莫队默认对至少 1024 条查询用基数排序，每趟只搬运下标。32 位键的排序空间约为 12q 字节加 8 KiB，64 位键约为 16q 字节加 8 KiB。传 `mo_queries(n,queries,add,remove,answer,0,false)` 可指定比较排序。相同排序键保留原始编号顺序，答案按输入顺序返回。按频次求贡献可用 `mo_frequency_sums(a,queries,f)`，要求 `f(x,0)=0`。 |
 | [dominance_counts_3d](Offline/cdq.hpp) | `CDQ.py` | 输入三维点数组。统计三个坐标分别不大于当前点的点数，默认排除自身，计入其他重复点。 |
 | [DigitDP](DP/digit_dp.hpp) | `Digit DP.py` | `DigitDP<Mod>(states,initial,step,accept)` 预计算转移，拒绝时返回 -1。`count_range(low,high)` 接受十进制字符串，0 消耗一个真实数字。相同规则下多次查询可先 `dp.prepare_suffix(D)`，用 O(10SD) 时间、O(SD) 空间预处理，D 位以内每次 O(10D)。更长的界限使用滚动数组，传 0 释放缓存。精确模式下所有状态的后缀计数也要能放进 Count。 |
 | [sos_transform](DP/sos_dp.hpp) | `SOS DP.py` | `sos_transform` 原地子集或超集变换。`bitwise_convolution` 做 OR 或 AND，`subset_convolution` 做不相交子集卷积。自乘时两次传同一向量以共享变换表，模运算还会合并对称乘积。`fwht(a,inverse)` 和 `xor_convolution(a,b)` 支持精确整数或奇模数，长度为正的 2 的幂。 |

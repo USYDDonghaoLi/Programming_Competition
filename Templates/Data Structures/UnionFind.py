@@ -1,13 +1,17 @@
 """Disjoint sets with union by size and path halving."""
 
+from array import array as _uf_array
 from collections import defaultdict
 
 
 class UnionFind:
     # Allocate n singleton sets for indices 0..n-1 in O(n) time and space.
-    def __init__(self, n: int):
-        self.parent = list(range(n))
-        self.size = [1] * n
+    # Set narrow=True to store only component indices and sizes in 32 bits.
+    def __init__(self, n: int, *, narrow=False):
+        if narrow and n > 0x7fffffff:
+            raise OverflowError("Too many elements for compact indices")
+        self.parent = _uf_array("i", range(n)) if narrow else list(range(n))
+        self.size = (_uf_array("i", [1]) if narrow else [1]) * n
         self.n = n
         self.component_count = n
 

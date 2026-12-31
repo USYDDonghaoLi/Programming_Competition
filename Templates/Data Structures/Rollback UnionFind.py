@@ -1,15 +1,20 @@
 """Union by size with snapshots for offline dynamic connectivity."""
 
+from array import array as _uf_array
+
 
 class RollbackUnionFind:
     # Create n singletons indexed 0..n-1 with empty history in O(n) time and space.
-    def __init__(self, n: int):
+    # Set narrow=True to store only component indices and sizes in 32 bits.
+    def __init__(self, n: int, *, narrow=False):
         if n < 0:
             raise ValueError("The number of elements must be nonnegative")
-        self.parent = list(range(n))
-        self.size = [1] * n
+        if narrow and n > 0x7fffffff:
+            raise OverflowError("Too many elements for compact indices")
+        self.parent = _uf_array("i", range(n)) if narrow else list(range(n))
+        self.size = (_uf_array("i", [1]) if narrow else [1]) * n
         self.component_count = n
-        self._history = []
+        self._history = _uf_array("i") if narrow else []
 
     # Return x's root in O(log n). Avoid path compression so reads need no undo log.
     def find(self, x: int) -> int:

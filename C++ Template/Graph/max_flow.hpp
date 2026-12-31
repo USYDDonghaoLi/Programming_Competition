@@ -286,9 +286,8 @@ public:
     // Augment by shortest paths between distinct terminals, O(V E^2) on ordinary networks.
     Cap edmonds_karp(int s, int t, Cap limit = unlimited) {
         Cap total = prepare(s, t, limit);
-        std::vector<int> prev(adj.size()), queue(adj.size());
+        std::vector<int> prev(adj.size(), -1), queue(adj.size());
         while (total < limit) {
-            std::fill(prev.begin(), prev.end(), -1);
             prev[s] = -2;
             queue[0] = s;
             int tail = 1;
@@ -310,6 +309,12 @@ public:
                 arcs[prev[u] ^ 1].cap += push;
             }
             total += push;
+            // The BFS queue contains each reached vertex exactly once.
+            if (static_cast<std::size_t>(tail) <= prev.size() / 8) {
+                for (int j = 0; j < tail; ++j) prev[queue[j]] = -1;
+            } else {
+                std::fill(prev.begin(), prev.end(), -1);
+            }
         }
         return total;
     }

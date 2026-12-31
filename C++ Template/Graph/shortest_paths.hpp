@@ -46,6 +46,13 @@ public:
     // Allocate a weighted graph on n vertices in O(n).
     explicit ShortestPaths(int n) : adj(n) {}
 
+    // Preallocate rows for online insertion from known outgoing arc counts.
+    void reserve_degrees(const std::vector<int>& degree) {
+        if (degree.size() != adj.size()) throw std::invalid_argument("Wrong degree count");
+        for (int x : degree) if (x < 0) throw std::invalid_argument("Negative degree");
+        for (std::size_t i = 0; i < degree.size(); ++i) adj[i].reserve(degree[i]);
+    }
+
     // Insert u -> v in amortized O(1). Set undirected=true to insert both arcs.
     void add_edge(int u, int v, long long weight = 1, bool undirected = false) {
         heaviest = std::max(heaviest, weight);
@@ -131,6 +138,16 @@ public:
         return dispatch(graph.size(),s,maximum,[&](int u, auto relax) {
             for (int j = graph.offset[u]; j < graph.offset[u+1]; ++j)
                 relax(graph.to[j], graph.weights.empty() ? 1LL : graph.weights[j]);
+        });
+    }
+
+    // Run Dijkstra directly on an EdgePool-like graph with nonnegative weights.
+    template<class Pool>
+    static Result dijkstra_pool(const Pool& graph, int s) {
+        long long maximum = 0;
+        for (long long w : graph.weights) maximum = std::max(maximum, w);
+        return dispatch(graph.size(), s, maximum, [&](int u, auto relax) {
+            graph.for_each(u, relax);
         });
     }
 

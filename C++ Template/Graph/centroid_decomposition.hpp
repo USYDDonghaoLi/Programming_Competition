@@ -55,6 +55,13 @@ public:
     explicit CentroidDecomposition(int n)
         : adj(n), distances(n), best(n, {0, -1}), parent(n, -1), depth(n) {}
 
+    // Optionally reserve undirected degrees before inserting a static weighted tree.
+    void reserve_degrees(const std::vector<int>& degree) {
+        if (degree.size() != adj.size()) throw std::invalid_argument("Wrong degree count");
+        for (int x : degree) if (x < 0) throw std::invalid_argument("Negative degree");
+        for (std::size_t i = 0; i < degree.size(); ++i) adj[i].reserve(degree[i]);
+    }
+
     // Insert an undirected nonnegative edge before build() in amortized O(1).
     void add_edge(int u, int v, long long weight = 1) {
         if (root != -1 || weight < 0 || u == v) throw std::invalid_argument("Invalid tree edge");

@@ -28,18 +28,21 @@ class CSR {
         for (int i = 0; i < n; ++i) offset[i + 1] += offset[i];
         to.resize(offset[n]);
         if constexpr (Weighted) weights.resize(offset[n]);
-        std::vector<int> cursor(offset.begin(), offset.end() - 1);
-        for (const auto& edge : edges) {
+        // Backfill from row ends to preserve insertion order without a cursor copy.
+        for (auto it = edges.rbegin(); it != edges.rend(); ++it) {
+            const auto& edge = *it;
             int u = std::get<0>(edge), v = std::get<1>(edge);
-            int i = cursor[u]++;
+            int i = --offset[u+1];
             to[i] = v;
             if constexpr (Weighted) weights[i] = std::get<2>(edge);
             if (undirected) {
-                i = cursor[v]++;
+                i = --offset[v+1];
                 to[i] = u;
                 if constexpr (Weighted) weights[i] = std::get<2>(edge);
             }
         }
+        for (int i = 0; i < n; ++i) offset[i] = offset[i + 1];
+        offset[n] = static_cast<int>(to.size());
     }
 
     // Reserve an empty object for the weighted factory before its single build pass.

@@ -43,7 +43,8 @@ public:
         component_of.clear();
         if (components) blocks_of.resize(n);
         std::vector<int> order(n, -1), low(n), incoming(n, -1), cursor(n), stack;
-        std::vector<char> cut(n);
+        // One bit per vertex. The mask is only tested once per output vertex.
+        std::vector<bool> cut(n);
         std::vector<int> vertices;
         int timer = 0;
         for (int root = 0; root < n; ++root) {

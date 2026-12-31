@@ -1,5 +1,6 @@
 """Zero-based graph algorithms. Add edges before running a query."""
 
+from array import array as _graph_array
 from collections import defaultdict, deque
 from heapq import heappop, heappush
 from math import inf
@@ -138,6 +139,8 @@ class Dijkstra:
         dist[src] = 0
         bits = (self.n - 1).bit_length()
         mask = (1 << bits) - 1
+        if csr is not None:
+            offset, to, weights = csr.offset, csr.to, csr.weights
         heap = [src] if packed else [(0, src)]
         while heap:
             if packed:
@@ -149,8 +152,13 @@ class Dijkstra:
                 continue
             if u == target:
                 break
-            edges = graph.get(u, ()) if csr is None else csr.out_edges(u)
-            for v, weight in edges:
+            edges = graph.get(u, ()) if csr is None else range(offset[u], offset[u + 1])
+            for edge in edges:
+                if csr is None:
+                    v, weight = edge
+                else:
+                    v = to[edge]
+                    weight = 1 if weights is None else weights[edge]
                 candidate = cost + weight
                 old = dist[v]
                 if (old < 0 and (packed or candidate < inf)) or candidate < old:
@@ -206,9 +214,12 @@ class Dijkstra:
 
 class UnionFind:
     # Allocate n singleton sets with indices 0..n-1.
-    def __init__(self, n: int):
-        self.parent = list(range(n))
-        self.size = [1] * n
+    # Set narrow=True to store only component indices and sizes in 32 bits.
+    def __init__(self, n: int, *, narrow=False):
+        if narrow and n > 0x7fffffff:
+            raise OverflowError("Too many elements for compact indices")
+        self.parent = _graph_array("i", range(n)) if narrow else list(range(n))
+        self.size = (_graph_array("i", [1]) if narrow else [1]) * n
         self.n = n
         self.component_count = n
 
@@ -242,8 +253,11 @@ class UnionFind:
 
 
 class LCA:
-    # Allocate a zero-based tree. Build only the levels needed by its height.
-    def __init__(self, n) -> None:
+    # Allocate a zero-based tree. Use narrow=True for 32-bit lifting rows.
+    def __init__(self, n, *, narrow=False) -> None:
+        if narrow and n > 0x7fffffff:
+            raise OverflowError("Too many vertices for compact indices")
+        self._narrow = narrow
         self.n = n
         self.m = n.bit_length()
         self.depth = [inf] * n
@@ -251,6 +265,15 @@ class LCA:
         self._rows = None
         self.graph = defaultdict(list)
         self.child = defaultdict(list)
+        self._csr = None
+
+    # Bind a fixed undirected CSR tree without expanding its adjacency into lists.
+    # Use build(root) afterwards. Both LCA and LCA2 support this constructor.
+    @classmethod
+    def from_csr(cls, graph, *, narrow=False):
+        obj = cls(len(graph), narrow=narrow)
+        obj._csr = graph
+        return obj
 
     # Expose the old fa[v][k] table for readers. Materialize only on demand,
     # keeping all n.bit_length() entries per row for existing callers.
@@ -270,6 +293,15 @@ class LCA:
     # Double the jump distance in contiguous arrays in O(n log(height+2)).
     def _lift(self, parent, height):
         self._rows = None
+        if self._narrow:
+            self._up = [_graph_array("i", parent)]
+            for _ in range(1, height.bit_length()):
+                prev = self._up[-1]
+                row = _graph_array("i", [0]) * self.n
+                for i, v in enumerate(prev):
+                    row[i] = prev[v] if v >= 0 else -1
+                self._up.append(row)
+            return
         self._up = [parent]
         for _ in range(1, height.bit_length()):
             parent = [parent[v] if v >= 0 else -1 for v in parent]
@@ -277,6 +309,8 @@ class LCA:
 
     # Add one undirected tree edge before building the tables.
     def add_edge(self, a, b):
+        if self._csr is not None:
+            raise TypeError("Cannot modify static CSR adjacency")
         self.graph[a].append(b)
         self.graph[b].append(a)
 
@@ -289,9 +323,12 @@ class LCA:
         parent[root] = root
         height = 0
         queue = deque([root])
+        g = self._csr
         while queue:
             u = queue.popleft()
-            for v in self.graph.get(u, ()):
+            row = self.graph.get(u, ()) if g is None else range(g.offset[u], g.offset[u + 1])
+            for item in row:
+                v = item if g is None else g.to[item]
                 if self.depth[v] == inf:
                     self.child[u].append(v)
                     self.depth[v] = self.depth[u] + 1
@@ -335,8 +372,8 @@ class LCA:
 
 class LCA2(LCA):
     # Use LCA's zero-based tree API and allocate entry and exit timestamps.
-    def __init__(self, n) -> None:
-        super().__init__(n)
+    def __init__(self, n, *, narrow=False) -> None:
+        super().__init__(n, narrow=narrow)
         self.tin = [-1] * n
         self.tout = [-1] * n
         self.T = 0
@@ -354,6 +391,7 @@ class LCA2(LCA):
         parent[node] = node
         height = 0
         stack = [node]
+        g = self._csr
         while stack:
             u = stack.pop()
             if u < 0:
@@ -363,7 +401,9 @@ class LCA2(LCA):
             self.tin[u] = self.T
             self.T += 1
             stack.append(~u)
-            for v in self.graph.get(u, ()):
+            row = self.graph.get(u, ()) if g is None else range(g.offset[u], g.offset[u + 1])
+            for item in row:
+                v = item if g is None else g.to[item]
                 if self.depth[v] == inf and v != fa:
                     self.child[u].append(v)
                     self.depth[v] = self.depth[u] + 1
@@ -417,27 +457,98 @@ class Topsort_Directed:
 
 
 class TopSort_Tree:
-    # Allocate a zero-based undirected tree for bottom-up traversal.
-    def __init__(self, n) -> None:
+    # Use peel=True for a one-shot tree DP with no adjacency or child lists.
+    # The default keeps neighbor sets and supports sorting under multiple roots.
+    def __init__(self, n, *, peel=False) -> None:
+        if peel and not 0 < n <= 0x7fffffff:
+            raise ValueError("Expected a nonempty tree with 32-bit indices")
         self.n = n
-        self.graph = defaultdict(set)
-        self.parent = [-1] * n
+        self.graph = None if peel else defaultdict(set)
+        self._edges = 0
+        self._degree = _graph_array("i", [0]) * n if peel else None
+        self.parent = _graph_array("i", [0]) * n if peel else [-1] * n
 
-    # Add one undirected tree edge before calling sort.
+    # Insert one undirected edge. Peeling consumes all edges on sort().
     def add_edge(self, a, b):
+        if self.graph is None:
+            if self._degree is None:
+                raise RuntimeError("Tree already consumed")
+            if not (0 <= a < self.n and 0 <= b < self.n):
+                raise IndexError("Invalid edge endpoint")
+            if a == b or self._edges >= self.n - 1:
+                raise ValueError("Expected a tree")
+            self.parent[a] ^= b
+            self.parent[b] ^= a
+            self._degree[a] += 1
+            self._degree[b] += 1
+            self._edges += 1
+            return
         self.graph[a].add(b)
         self.graph[b].add(a)
 
-    # Root the tree at root and return children before parents in O(n).
+    # Return children before parents, root last, in O(n). The root parent is -1.
     def sort(self, root):
-        self.parent = [-1] * self.n
-        order = [root]
+        n = self.n
+        if not 0 <= root < n:
+            raise IndexError("Invalid root")
+        if self.graph is not None:
+            self.parent = [-1] * n
+            order = [root]
+            for u in order:
+                for v in self.graph[u]:
+                    if v != self.parent[u]:
+                        if v == root or self.parent[v] != -1:
+                            raise ValueError("Expected a tree")
+                        self.parent[v] = u
+                        order.append(v)
+            if len(order) != n:
+                raise ValueError("Disconnected tree")
+            order.reverse()
+            return order
+        degree, parent = self._degree, self.parent
+        if degree is None:
+            raise RuntimeError("Tree already consumed")
+        if self._edges != n - 1:
+            raise ValueError("Expected n-1 edges")
+        self._degree = None
+        order = [u for u in range(n) if degree[u] == 1 and u != root]
         for u in order:
-            for v in self.graph[u]:
-                if v != self.parent[u]:
-                    self.parent[v] = u
-                    order.append(v)
-        return order[::-1]
+            if degree[u] != 1:
+                raise ValueError("Disconnected tree")
+            p = parent[u]
+            parent[p] ^= u
+            degree[p] -= 1
+            if degree[p] == 1 and p != root:
+                order.append(p)
+        if len(order) != n - 1:
+            raise ValueError("Disconnected tree")
+        parent[root] = -1
+        order.append(root)
+        return order
+
+    # Pass the order from the last sort. Return zero-based half-open subtree
+    # ranges [tin[u], tout[u]) in O(n), with no child lists or heavy edges.
+    def subtree_intervals(self, order):
+        n, parent = self.n, self.parent
+        if len(order) != n or not n or parent[order[-1]] != -1:
+            raise ValueError("Expected the complete bottom-up order")
+        unit = _graph_array("i", [1]) if self.graph is None else [1]
+        size = unit * n
+        for i in range(n - 1):
+            u = order[i]
+            size[parent[u]] += size[u]
+        # Use tin as a right cursor. After allocating all children it is start + 1.
+        tin = unit * n
+        tin[order[-1]] = n
+        for i in range(n - 2, -1, -1):
+            u = order[i]
+            p = parent[u]
+            tin[u] = tin[p]
+            tin[p] -= size[u]
+        for u in range(n):
+            tin[u] -= 1
+            size[u] += tin[u]
+        return tin, size
 
 
 # Pass a symmetric nonnegative weight matrix with inf for missing edges.
@@ -448,7 +559,7 @@ def shortest_cycle(G, r):
     dist = [inf] * n
     parent = [-1] * n
     branch = [-1] * n
-    seen = [False] * n
+    seen = bytearray(n)
     dist[r] = 0
     branch[r] = r
     for _ in range(n):

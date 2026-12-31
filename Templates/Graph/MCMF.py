@@ -99,7 +99,7 @@ class MinCostMaxFlow:
         dist[s] = 0
         length = [0] * self.n
         queue = deque([s])
-        queued = [False] * self.n
+        queued = bytearray(self.n)
         queued[s] = True
         while queue:
             u = queue.popleft()

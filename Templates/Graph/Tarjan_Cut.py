@@ -13,7 +13,7 @@ class TarjanCut:
         n = self.num_vertices
         self.ids = [-1] * n
         self.low = [0] * n
-        self.visited = [False] * n
+        self.visited = bytearray(n)
         self.is_articulation = [False] * n
         self.timer = 0
 

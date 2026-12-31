@@ -20,27 +20,27 @@ class CSR:
             u, v = edge[0], edge[1]
             if not (0 <= u < n and 0 <= v < n):
                 raise IndexError("Vertex outside the graph")
-            offset[u + 1] += 1
+            offset[u] += 1
             if undirected:
-                offset[v + 1] += 1
-        for u in range(n):
-            offset[u + 1] += offset[u]
-        cursor = offset[:-1]
+                offset[v] += 1
+        for u in range(1, n + 1):
+            offset[u] += offset[u - 1]
         to = self.to = array("I", [0]) * offset[n]
         weights = self.weights = array("q", [0]) * offset[n] if weighted else None
-        for edge in edges:
+        # Fill from the back to reuse row ends as starts without reordering arcs.
+        for edge in reversed(edges):
             u, v = edge[0], edge[1]
-            i = cursor[u]
+            offset[u] -= 1
+            i = offset[u]
             to[i] = v
             if weighted:
                 weights[i] = edge[2]
-            cursor[u] += 1
             if undirected:
-                i = cursor[v]
+                offset[v] -= 1
+                i = offset[v]
                 to[i] = u
                 if weighted:
                     weights[i] = edge[2]
-                cursor[v] += 1
         self._view = memoryview(to).toreadonly()
 
     # Supply (u, v, signed 64-bit weight) triples. Preserve input order within each row.

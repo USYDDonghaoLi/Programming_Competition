@@ -12,9 +12,10 @@ from sys import maxsize
 # Set block_size to override the width derived from the covered span.
 # Return results in input order and empty the window. Sorting costs O(q log q).
 # With block width B the scan uses O(q*B + n*ceil(n/B)) moves and O(q) space.
+# radix=None selects by runtime and batch size. False keeps comparison sorting.
 def mo_queries(
     n, queries, add, remove, answer=None, *, add_left=None, remove_left=None,
-    block_size=None, initial=0
+    block_size=None, initial=0, radix=None
 ):
     if n < 0 or (block_size is not None and
                  (not isinstance(block_size, int) or block_size < 1)):
@@ -56,15 +57,13 @@ def mo_queries(
 
     # Keep the entire sort key in one machine integer on PyPy when possible.
     stride = end - min_right + 1
-    if (span // width + 1) * stride * q <= maxsize:
+    if (span // width + 1) * stride <= maxsize:
         order = []
         for i, (left, right) in enumerate(queries):
             block = (left - origin) // width
             r = end - right if block & 1 else right - min_right
-            order.append((block * stride + r) * q + i)
-        order.sort()
-        for j, code in enumerate(order):
-            order[j] = code % q
+            order.append(block * stride + r)
+        order = _cp_mo_order(order, radix)
     else:
         # Sort indices by the same snake order without multiplying large fields.
         def key(i):
@@ -136,7 +135,7 @@ def mo_queries(
 # Use cache_deltas=True for expensive pure functions of a key and its frequency.
 # It evaluates each positive frequency once, using n extra entries across all keys.
 # Pass block_size to override the same automatic width as mo_queries.
-def mo_frequency_sums(values, queries, contribution, *, cache_deltas=False, block_size=None):
+def mo_frequency_sums(values, queries, contribution, *, cache_deltas=False, block_size=None, radix=None):
     if cache_deltas and not hasattr(queries, "__len__"):
         queries = list(queries)
     if hasattr(queries, "__len__") and len(queries) == 0:
@@ -177,7 +176,7 @@ def mo_frequency_sums(values, queries, contribution, *, cache_deltas=False, bloc
             return total
 
         return mo_queries(len(ids), queries, add_cached, remove_cached,
-                          block_size=block_size)
+                          block_size=block_size, radix=radix)
     del index
 
     # Insert the element at index i and update only its contribution.
@@ -198,4 +197,75 @@ def mo_frequency_sums(values, queries, contribution, *, cache_deltas=False, bloc
         counts[key] = count - 1
         return total
 
-    return mo_queries(len(values), queries, add, remove, block_size=block_size)
+    return mo_queries(len(values), queries, add, remove, block_size=block_size, radix=radix)
+
+
+# Locally embedded so a copied snippet needs no sibling files.
+from sys import implementation as _sort_runtime, maxsize as _sort_max
+
+
+# Stable ID order for a sequence of numeric keys. radix=None selects the
+# PyPy fast path for large bounded integers. False always uses comparison.
+# True also permits small radix batches. Wide or noninteger keys fall back.
+def _cp_integer_order(keys, *, reverse=False, radix=None):
+    n = len(keys)
+    if radix is False or (radix is None and (n < 32768 or _sort_runtime.name != "pypy")):
+        return sorted(range(n), key=keys.__getitem__, reverse=reverse)
+    if not n:
+        return []
+    lo = hi = prev = keys[0]
+    ordered = True
+    for x in keys:
+        if type(x) is not int or x < -_sort_max - 1 or x > _sort_max:
+            return sorted(range(n), key=keys.__getitem__, reverse=reverse)
+        if (x > prev if reverse else x < prev):
+            ordered = False
+        if x < lo:
+            lo = x
+        if x > hi:
+            hi = x
+        prev = x
+    if ordered:
+        return list(range(n))
+    if hi - lo > _sort_max:
+        return sorted(range(n), key=keys.__getitem__, reverse=reverse)
+    if reverse:
+        keys = [hi - x for x in keys]
+    elif lo < 0:
+        keys = [x - lo for x in keys]
+    order = list(range(n))
+    work = [0] * n
+    # Constant digits cannot change a stable ordering.
+    limit = hi - lo if reverse or lo < 0 else hi
+    for shift in range(0, limit.bit_length(), 10):
+        freq = [0] * 1024
+        for x in keys:
+            freq[(x >> shift) & 1023] += 1
+        if freq[(keys[0] >> shift) & 1023] == n:
+            continue
+        start = 0
+        for j, count in enumerate(freq):
+            freq[j] = start
+            start += count
+        for i in order:
+            digit = (keys[i] >> shift) & 1023
+            work[freq[digit]] = i
+            freq[digit] += 1
+        order, work = work, order
+    return order
+
+
+# Sort raw nonnegative snake keys. A small batch can pack its stable ID into
+# the unused low bits. Retain a comparison fallback for keys near maxsize.
+def _cp_mo_order(keys, radix):
+    n = len(keys)
+    if radix is True or (radix is None and n >= 32768 and _sort_runtime.name == "pypy"):
+        return _cp_integer_order(keys, radix=True)
+    if n and max(keys) <= (_sort_max - n + 1) // n:
+        for i, key in enumerate(keys):
+            keys[i] = key * n + i
+        keys.sort()
+        for i, code in enumerate(keys):
+            keys[i] = code % n
+        return keys
+    return sorted(range(n), key=keys.__getitem__)

@@ -54,7 +54,7 @@ class Tarjan:
         order = [-1] * n
         low = [0] * n
         parent = [-1] * n if bridge_parent is None else bridge_parent
-        skipped_parent = [False] * n
+        skipped_parent = bytearray(n)
         points, bridges = set(), []
         pending, groups = [], []
         timer = 0
@@ -133,7 +133,7 @@ class Tarjan:
     def get_edcc(cls, n: int, edge):
         blocked = [-1] * n
         cls._undirected(n, edge, bridge_parent=blocked)
-        visited = [False] * n
+        visited = bytearray(n)
         groups = []
         for root in range(n):
             if visited[root]:

@@ -43,7 +43,7 @@ class TarjanSCC:
         self.low = [0] * size
         self.dfn_count = 0
         self.stack = []
-        self.in_stack = [False] * size
+        self.in_stack = bytearray(size)
         self.scc_id = [0] * size
         self.scc_count = 0
         self.scc_size = [0] * size

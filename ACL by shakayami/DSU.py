@@ -1,9 +1,15 @@
+from array import array as _dsu_array
+
+
 class dsu:
     # Pass N >= 0 to create N singleton sets numbered 0 through N - 1 in O(N).
-    def __init__(self, N):
+    # Set narrow=True to store parent indices and negative sizes in 32 bits.
+    def __init__(self, N, *, narrow=False):
         assert N >= 0
         self.n = N
-        self.parent_or_size = [-1] * N
+        if narrow and N > 0x7fffffff:
+            raise OverflowError("Too many elements for compact indices")
+        self.parent_or_size = (_dsu_array("i", [-1]) if narrow else [-1]) * N
 
     # Unite the sets of valid indices a and b and return their leader in amortized O(alpha(n)).
     def merge(self, a, b):

@@ -4,11 +4,60 @@ Python 模板只用标准库，按整份文件复制，保留顶部导入和辅�
 
 ## 按目录查找
 
-[Data Structures（23）](Data%20Structures/) · [Graph（25）](Graph/) · [Offline（7）](Offline/) · [DP（4）](DP/) · [Math（13）](Math/) · [String（8）](String/) · [Geometry（5）](Geometry/)
+[Data Structures（24）](Data%20Structures/) · [Graph（25）](Graph/) · [Offline（8）](Offline/) · [DP（4）](DP/) · [Math（13）](Math/) · [String（8）](String/) · [Geometry（5）](Geometry/)
 
 [Fast IO.py](Fast%20IO.py) 和 [Hash.py](Hash.py) 保留在根目录。在仓库根目录可用 `from Templates.Graph.Dinic import Dinic` 导入图论模板。遇到目录或文件名含空格时，先执行 `import runpy`，再用 `SWAG = runpy.run_path("Templates/Data Structures/SWAG.py")["SWAG"]` 按路径加载。
 
 [专项优化与开关](#专项优化与开关) · [三批升级与可选扩展](#三批升级与可选扩展) · [18 组双语新增模板](#双语新增模板) · [模卷积与形式幂级数](#模卷积与形式幂级数) · [Linux PyPy3 的 16 项优化](#linux-pypy3-优化) · [PyPy3 优化和递归深度](#pypy3-与递归深度) · [查看 15 项进阶接口](#进阶接口速查) · [直接查看离线查询、数位 DP、可持久化结构等新增模板](#新增模板速查)
+
+## 静态树与低内存选项
+
+**只建一次树**时，`HLD(n, peel=True)` 和 `TreeDecompose(n, peel=True)` 用邻居编号异或值与度数剥叶，省去邻接表。按剥叶逆序分配连续子树区间，重儿子紧跟父节点。构造和预处理均为 O(n)，队列和区间游标复用反查表与深度表。两种模式都保留原有查询接口。
+
+- [HLD](Graph/HLD.py) 顶点从 0 开始，[TreeDecompose](Graph/TreeDecompose.py) 顶点从 1 开始。都先调用 `add_edge(u, v)` 添加 n−1 条无向边，再调用一次 `build(root)`。剥叶模式默认采用 32 位索引，传 `narrow=False` 改回列表。需要稳定的插入顺序、原始邻接表或多次换根构建时保留原模式。`compact=True` 与 `peel=True` 互斥。
+- 编号和并列重儿子的选择可能随模式变化。使用当前实例给出的编号放置点权和边权。建好后仍能用 `rooted_parent`、`rooted_size` 和 `rooted_lca` 查询临时根。
+- [普通树形 DP](Graph/Graph.py) 可以使用 `t = TopSort_Tree(n, peel=True)`。加边后调用 `order = t.sort(root)`。按 `order` 从子向父累加，根在最后且 `t.parent[root] == -1`。需要连续子树区间时调用 `tin, tout = t.subtree_intervals(order)`，区间为 0 基 `[tin[u], tout[u])`。剥叶顺序本身不保证子树连续，保留返回的原顺序用于分配区间。
+- 1 基 TreeDecompose 的默认建树也会借用反查表做队列。[CSR](Graph/CSR.py)、HLD 的 CSR 模式、ACL 的 SCC 与 2SAT 倒序写边，复用行边界，保持原邻边顺序。
+
+### 读入与回收
+
+[Fast IO](Fast%20IO.py) 的行接口和 `solve(testcase)` 保持不变。非交互整数输入可以在所有测试用例外创建一次 `next_int = make_int_reader()`，按需调用 `next_int()`。默认使用 64 KiB 的 `readinto` 缓冲，接受带正负号的十进制整数，读尽抛出 `EOFError`。它会预读，不能和行读取器交替使用。需要按行区分数组时用 `LII()`，整行下标减一用 `LGMI()`。
+
+`make_int_reader(gc_interval=2048)` 按读入的整数数量推进增量回收。默认值 0 关闭这个选项。也可按自己的批次单独调用 `gc_step()`，PyPy 支持时推进一步，其他实现尝试回收最年轻的一代。两种策略选其一即可。频繁回收可能增加耗时，适合先在内存受限的输入上对照测量。
+
+### 32 位索引
+
+下面的接口新增关键字 `narrow=True`。默认继续使用列表。只压缩已知范围的索引、计数和标记，保留业务权值与回调结果原有的数值范围。
+
+| Template | Packed storage |
+|---|---|
+| [LCA、LCA2](Graph/Graph.py) | 倍增表，含 `from_csr(g, narrow=True)` |
+| [虚树](Graph/Auxiliary%20Tree.py) | 欧拉序、首次出现位置、深度和 RMQ 表，可与 `compact=True` 同用 |
+| [DSU on Tree](Graph/DSU%20on%20Tree.py) · [树上莫队](Offline/Tree%20Mo.py) | 遍历顺序、树结构索引和区间端点，树上莫队还包括倍增表 |
+| [并查集](Data%20Structures/UnionFind.py) · [带权](Data%20Structures/Weighted%20UnionFind.py) · [可回滚](Data%20Structures/Rollback%20UnionFind.py) · [Graph](Graph/Graph.py) · [ACL DSU](../ACL%20by%20shakayami/DSU.py) | 父节点和大小，可回滚版还压缩历史节点，带权版不压缩势差 |
+| [ACL SCC](../ACL%20by%20shakayami/SCC.py) · [ACL 2SAT](../ACL%20by%20shakayami/2SAT.py) | 发现时间、低链接值和分量编号，2SAT 按两倍变量数检查容量 |
+
+## 公共优化与单文件用法
+
+下面的 1～10 项沿用原有入口，11～15 项按需使用。每个文件都含所需的辅助逻辑，复制算法时请保留文件末尾的函数。只有主动传入 CSR 对象时才需要准备相应的图。另见 [C++ 对照](../C%2B%2B%20Template/README.md#公共优化与单文件用法)。
+
+| No. | Template | Usage |
+|---|---|---|
+| 1 | [CSR](Graph/CSR.py) | 传入静态图时，树上莫队、DSU on Tree 和虚树直接按 `offset` 与 `to` 访问邻边，仍可传邻接表。 |
+| 2 | [SCC](../ACL%20by%20shakayami/SCC.py) · [2SAT](../ACL%20by%20shakayami/2SAT.py) | 自动压平邻接表，保留边顺序，支持只遍历一次的输入。点编号和弧数需能用无符号 32 位表示。 |
+| 3 | [最短路与 LCA](Graph/Graph.py) | `Dijkstra.from_csr(g)`、`LCA.from_csr(g)` 和 `LCA2.from_csr(g)` 绑定只读图。后两者再调用 `build(root)`。[0-1 BFS 与 Dial](Graph/Small%20Weight%20Shortest%20Paths.py) 可直接接收 CSR。 |
+| 4 | [Tarjan](Graph/Tarjan.py) · [费用流](Graph/MCMF.py) | 遍历和队列标志使用字节数组，读取状态时用真值判断。 |
+| 5 | [批量输出](Fast%20IO.py) | 非交互题用 `write_lines(answers)` 每行一项，`write_ints(values)` 一行多项，默认每 4096 项写出一批。 |
+| 6 | [整数排序](Offline/Integer%20Sort.py) | `integer_order(a, reverse=True)` 返回稳定降序下标，`integer_sort(a)` 返回新列表。默认在 PyPy 且至少 32768 项时尝试基数排序。超出有符号机器字或跨度过大的键回到比较排序。 |
+| 7 | [普通莫队](Offline/Mo.py) · [带修莫队](Offline/Mo%20with%20Updates.py) · [树上莫队](Offline/Tree%20Mo.py) | `radix=None` 自动选择，`False` 关闭基数排序，`True` 允许小批次也尝试。超宽键有安全回退。 |
+| 8 | [Kruskal](Graph/Kruskal.py) · [重构树](Graph/Kruskal%20Reconstruction%20Tree.py) | 同样接受 `radix=`，权值相等时按输入顺序处理，降序重构树也保持稳定。 |
+| 9 | [离散化](Offline/Integer%20Sort.py) · [CDQ](Offline/CDQ.py) | `ranks, unique = compress_integers(a)` 得到零基排名和去重升序键。CDQ 的第三维使用相同选择规则。 |
+| 10 | [CDQ](Offline/CDQ.py) | 每次归并后按实际接触的树状数组位置数选择稀疏清零或整表重置。 |
+| 11 | [超长数组](Fast%20IO.py) | `LII()` 和 `LGMI()` 默认按 64 KiB 自适应读取一行，跨块保留未读完的整数。`LII(source=None, chunk_size=65536, zero_based=True)` 等价于 `LGMI()`。兼容旧名 `read_int_array`。 |
+| 12 | [HLD](Graph/HLD.py) | `HLD(n, compact=True)` 暂存端点并在首次 `build(root)` 时转为 CSR。先加完边。可再换根构建，紧凑模式不提供可修改的 `adj` 列表。 |
+| 13 | [树状数组](Data%20Structures/Fenwick%20Tree.py) · [ACL BIT](../ACL%20by%20shakayami/BIT.py) | `FenwickTree(n, narrow=True)`、`fenwick_tree.from_values(a, narrow=True)` 和 `HLD(n, narrow=True)` 使用 32 位有符号存储。树状数组每次更新后的内部和也要在范围内。 |
+| 14 | [时间戳数组](Data%20Structures/Epoch%20Array.py) | `x = EpochArray(n)` 后用 `x.add(i, delta)`、`x[i]`、`x.clear()`。整数排序可传独立的 `workspace=[]`，跨批次复用同一列表。 |
+| 15 | [HLD](Graph/HLD.py) · [虚树](Graph/Auxiliary%20Tree.py) | 建好后调用 `release_adjacency()` 释放原图引用。保留所有查询和虚树构造，HLD 之后不能再加边或重新构建。 |
 
 ## 树上莫队与重链剖分
 
@@ -156,6 +205,7 @@ ft.release_updates()
 | [Presum2D](Data%20Structures/2DPresum.py) | 0 基，两端都含 | `query(x1, y1, x2, y2)` 依次传入两角的行、列。 |
 | [WaveletMatrix](Data%20Structures/Wavelet%20Tree.py) | 0 基，左闭右开 | `quantile(l, r, k)` 的最小值对应 k=0。区间数值求和时构造 `WaveletMatrix(a, weight=a)`。 |
 | [HLD](Graph/HLD.py) · [TreeDecompose](Graph/TreeDecompose.py) | 前者顶点 0 基，后者 1 基。两者 DFS 序均为 1 基 | `get_path(u, v)` 保留路径方向。可交换运算接 ACL 线段树时，将每段 (a, b) 转为 `prod(min(a,b)-1, max(a,b))`。非交换运算还需处理逆序。 |
+| [Python HLD](Graph/HLD.py) · [C++ HLD](../C%2B%2B%20Template/Graph/hld.hpp) | 两版顶点均为 0 基。点权分别放在 `dfs_num[u]-1` 和 `pos[u]` | 建树后，`subtree(u)` 返回 0 基半开区间。路径求和、取 GCD 或区间加可用 `visit_path_unordered(u,v,visit)`，回调接收 `(l,r)`。有方向要求时用 `visit_path`，回调多接收 `reversed`。边权放在较深端点，给路径或子树接口的末参数 `edges` 传真值即可排除路径 LCA 或子树根。 |
 | [KMP](String/KMP.py) · [后缀数组](String/Suffix%20Array.py) | KMP 起点 1 基，后缀数组起点 0 基 | `KMP(text, pattern).search()` 与 `find_all_occurrences(text, pattern)` 都保留重叠匹配。 |
 | [AC 自动机](String/AC%20Automation.py) | 0 基，返回匹配末端 | 模式和文本限 a–z。先用 `node = ac.insert_string(pattern, pattern_id)`，全部插完再查询。次数取 `ac.search(text)[node]`，位置按 ID 从 `ac.find_all_occurrences(text)` 取。 |
 | [Hash](Hash.py) · [StringHash](String/String.py) | 均为 0 基 | `GetHash(l, r)` 右端不含，`get_hash(l, r)` 右端包含。哈希可能碰撞，需要确定性答案时用直接比较、KMP 或后缀数组。 |
@@ -239,6 +289,7 @@ ft.release_updates()
 - **组合复制**　两个版本的 `Trie`、`FFT`、`Point`、`convex_hull`、`UnionFind`、`floor_sum` 等同名入口会被后粘贴者覆盖。每组选一个版本，或先为需要保留的名字设置别名。
 - **[快速输入](Fast%20IO.py)**　将解题逻辑写在 `solve(testcase)` 中，其他模板放在主入口之前。默认 `range(1)` 执行一次，首行给出组数时改用 `range(II())`。组号从 0 开始。导入时绑定 `sys.stdin.buffer.readline`，不读入数据。所有输入统一走这个二进制流，避免混用文本流。
 - **按行读取**　`input()` 和 `I()` 读取一行 UTF-8 文本，`LI()` 按空白分词。`II()` 读单个整数，`MI()` 解包一行整数，`LII()` 返回列表。`GMI()` 和 `LGMI()` 分别返回减一后的迭代器和列表。每次调用只读一行，读 n 行整数矩阵用 `[LII() for _ in range(n)]`。
+- **长数组**　`LII()` 和 `LGMI()` 遇到换行就停止，下一行可以继续用 `MI()`。块大小按字节计算，结果列表仍需 O(n) 空间。空行和文件末尾都返回空列表。自定义输入可传 `LII(source=stream, chunk_size=65536)`，其中 `stream` 是支持 `readline(size)` 的二进制流。`read_int_array` 是 `LII` 的别名，保留 `zero_based=True`。一行同时含有端点和权值时用 `u, v, w = MI()`，只对端点减一。
 
 ## 进阶接口速查
 

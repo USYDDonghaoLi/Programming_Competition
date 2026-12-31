@@ -17,9 +17,10 @@ from sys import maxsize
 # plus the estimated cost of two callbacks when the changed index is active.
 # It spends extra sorts and O(q) scratch space without invoking any callbacks.
 # With n events over n values, the default uses O(n**(5/3)) moves and O(n) space.
+# radix=None selects by runtime and batch size. False keeps comparison sorting.
 def mo_with_updates(values, operations, add, remove, answer, block_size=None, *,
                     block_factor=1.35, time_first=False, time_block_size=None,
-                    history=False, tune=False, time_cost=2.0):
+                    history=False, tune=False, time_cost=2.0, radix=None):
     if block_size == "auto":
         block_size = None
     if block_size is not None and (not isinstance(block_size, int) or block_size < 1):
@@ -87,7 +88,7 @@ def mo_with_updates(values, operations, add, remove, answer, block_size=None, *,
         else:
             width = 1 if longest <= base or min(rights) == end else base
 
-    # Return sorted query IDs. Reuse the key array as the permutation.
+    # Return a stable permutation of query IDs for this candidate width.
     def schedule(b, by_time):
         side = span // b + 1
         tb = time_block_size or max(1, b // 2)
@@ -96,7 +97,7 @@ def mo_with_updates(values, operations, add, remove, answer, block_size=None, *,
         rows = u // tb + 1 if by_time else side
         last = span + 1 if by_time or not u else u + 1
         cols = side if u else 1
-        if rows * cols * last * q > maxsize:
+        if rows * cols * last > maxsize:
             # Use separate fields for widths that exceed a machine-word key.
             def key(i):
                 j = (lefts[i] - origin) // b
@@ -116,7 +117,7 @@ def mo_with_updates(values, operations, add, remove, answer, block_size=None, *,
             for i in range(q):
                 j = (lefts[i] - origin) // b
                 r = end - rights[i] if j & 1 else rights[i] - origin
-                order.append((j * last + r) * q + i)
+                order.append(j * last + r)
         else:
             for i in range(q):
                 j = (lefts[i] - origin) // b
@@ -128,10 +129,8 @@ def mo_with_updates(values, operations, add, remove, answer, block_size=None, *,
                     k = r // b
                 second = side - 1 - k if j & 1 else k
                 third = last - 1 - t if (j ^ k) & 1 else t
-                order.append(((j * side + second) * last + third) * q + i)
-        order.sort()
-        for i, code in enumerate(order):
-            order[i] = code % q
+                order.append((j * side + second) * last + third)
+        order = _cp_mo_order(order, radix)
         return order
 
     # Score actual endpoint distances and estimate time costs for uniform updates.
@@ -216,3 +215,74 @@ def mo_with_updates(values, operations, add, remove, answer, block_size=None, *,
     for i in range(left, right):
         remove(i, a[i])
     return result
+
+
+# Locally embedded so a copied snippet needs no sibling files.
+from sys import implementation as _sort_runtime, maxsize as _sort_max
+
+
+# Stable ID order for a sequence of numeric keys. radix=None selects the
+# PyPy fast path for large bounded integers. False always uses comparison.
+# True also permits small radix batches. Wide or noninteger keys fall back.
+def _cp_integer_order(keys, *, reverse=False, radix=None):
+    n = len(keys)
+    if radix is False or (radix is None and (n < 32768 or _sort_runtime.name != "pypy")):
+        return sorted(range(n), key=keys.__getitem__, reverse=reverse)
+    if not n:
+        return []
+    lo = hi = prev = keys[0]
+    ordered = True
+    for x in keys:
+        if type(x) is not int or x < -_sort_max - 1 or x > _sort_max:
+            return sorted(range(n), key=keys.__getitem__, reverse=reverse)
+        if (x > prev if reverse else x < prev):
+            ordered = False
+        if x < lo:
+            lo = x
+        if x > hi:
+            hi = x
+        prev = x
+    if ordered:
+        return list(range(n))
+    if hi - lo > _sort_max:
+        return sorted(range(n), key=keys.__getitem__, reverse=reverse)
+    if reverse:
+        keys = [hi - x for x in keys]
+    elif lo < 0:
+        keys = [x - lo for x in keys]
+    order = list(range(n))
+    work = [0] * n
+    # Constant digits cannot change a stable ordering.
+    limit = hi - lo if reverse or lo < 0 else hi
+    for shift in range(0, limit.bit_length(), 10):
+        freq = [0] * 1024
+        for x in keys:
+            freq[(x >> shift) & 1023] += 1
+        if freq[(keys[0] >> shift) & 1023] == n:
+            continue
+        start = 0
+        for j, count in enumerate(freq):
+            freq[j] = start
+            start += count
+        for i in order:
+            digit = (keys[i] >> shift) & 1023
+            work[freq[digit]] = i
+            freq[digit] += 1
+        order, work = work, order
+    return order
+
+
+# Sort raw nonnegative snake keys. A small batch can pack its stable ID into
+# the unused low bits. Retain a comparison fallback for keys near maxsize.
+def _cp_mo_order(keys, radix):
+    n = len(keys)
+    if radix is True or (radix is None and n >= 32768 and _sort_runtime.name == "pypy"):
+        return _cp_integer_order(keys, radix=True)
+    if n and max(keys) <= (_sort_max - n + 1) // n:
+        for i, key in enumerate(keys):
+            keys[i] = key * n + i
+        keys.sort()
+        for i, code in enumerate(keys):
+            keys[i] = code % n
+        return keys
+    return sorted(range(n), key=keys.__getitem__)
